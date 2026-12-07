@@ -123,25 +123,69 @@ class TestUbicacion(unittest.TestCase):
         self.assertEqual(t['values']['distancia_cm'], 20)
         self.assertEqual(t['values']['intensidad_g'], 3.0)
 
-    def test_pasarela_cuenta_los_avisos(self):
+    def test_pasarela_cuenta_los_avisos_de_usuarios_distintos(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        contador = p.ContadorZonas()
+        cola = p.Cola(Path(tmp.name) / 'c.json')
+        t = None
+        for usuario in ('u-1', 'u-2', 'u-3'):        # tres personas, cada una con su movil
+            pas = p.Pasarela(None, p.Ruta(inicio=0), cola, contador, usuario=usuario)
+            t = pas.procesar('AV,1,0')
+        self.assertEqual(contador.avisos[t['values']['zona_id']], 3)
+        self.assertEqual(t['values']['avisos_misma_zona'], 3)
+
+    def test_el_mismo_usuario_no_suma_varias_veces(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         pas = p.Pasarela(None, p.Ruta(inicio=0), p.Cola(Path(tmp.name) / 'c.json'),
                          p.ContadorZonas())
         t = None
         for i in range(3):
-            t = pas.procesar('AV,{},0'.format(i))
-        self.assertEqual(pas.contador.avisos[t['values']['zona_id']], 3)
+            t = pas.procesar('AV,{},0'.format(i))     # siempre el mismo usuario
+        self.assertEqual(t['values']['avisos_misma_zona'], 1)
+        self.assertEqual(pas.contador.avisos[t['values']['zona_id']], 1)
 
     def test_contador_local(self):
         c = p.ContadorZonas()
         ruta = p.Ruta(inicio=0)
         cuentas = []
         for i in range(3):
-            t = p.construir_telemetria(p.parsear_mensaje('AV,{},0'.format(i)), ruta, ahora_ms=0)
+            t = p.construir_telemetria(p.parsear_mensaje('AV,{},0'.format(i)), ruta,
+                                       usuario='u-{}'.format(i), ahora_ms=0)
             c.anotar(t)
             cuentas.append(t['values']['avisos_misma_zona'])
         self.assertEqual(cuentas, [1, 2, 3])
+
+    def test_contador_ignora_lo_que_no_es_aviso_de_via(self):
+        c = p.ContadorZonas()
+        t = p.construir_telemetria(p.parsear_mensaje('CH,1,0,3.0,20'), p.Ruta(inicio=0),
+                                   ahora_ms=0)
+        c.anotar(t)
+        self.assertNotIn('avisos_misma_zona', t['values'])
+        self.assertEqual(c.avisos, {})
+
+    def test_contador_separa_las_zonas(self):
+        c = p.ContadorZonas()
+        ruta = p.Ruta(inicio=0, segundos_por_punto=10)
+        lejos = [(0, 'u-1'), (10 * (len(ruta.ruta) - 1), 'u-2')]    # inicio y final de la ruta
+        for instante, usuario in lejos:
+            t = p.construir_telemetria(p.parsear_mensaje('AV,1,0'), ruta, usuario=usuario,
+                                       ahora_ms=instante * 1000)
+            c.anotar(t)
+            self.assertEqual(t['values']['avisos_misma_zona'], 1)
+        self.assertEqual(len(c.avisos), 2)
+
+
+class TestCola(unittest.TestCase):
+    def test_la_cola_tiene_un_tope(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cola = p.Cola(Path(tmp.name) / 'c.json', maximo=3)
+        for i in range(5):
+            cola.anadir({'ts': i, 'values': {}})
+        self.assertEqual([e['ts'] for e in cola.items], [2, 3, 4])       # se pierden los viejos
+        self.assertEqual([e['ts'] for e in p.Cola(cola.archivo).items], [2, 3, 4])
 
 
 class TestOrdenes(unittest.TestCase):
@@ -220,7 +264,7 @@ class TestRpc(BaseConServidor):
         self.assertTrue(resultado['ok'])
         self.assertEqual(ThingsBoardFalso.recibidos[-1][0], '/api/v1/TOKEN_PRUEBA/rpc/42')
 
-    def test_umbral_desde_la_rueda(self):
+    def test_get_y_set_umbral_desde_el_dashboard(self):
         enviadas = []
 
         async def escribir(orden):
@@ -232,6 +276,46 @@ class TestRpc(BaseConServidor):
         asyncio.run(pas.atender_rpc({'id': 6, 'method': 'set_umbral', 'params': 60}))
         self.assertEqual(enviadas, ['UMB,60'])
         self.assertEqual(asyncio.run(pas.atender_rpc({'id': 7, 'method': 'get_umbral'})), 60)
+
+    def test_umbral_escrito_por_teclado_tambien_se_recuerda(self):
+        enviadas = []
+
+        async def escribir(orden):
+            enviadas.append(orden)
+
+        pas = p.Pasarela(self.tb, self.ruta, self.cola)
+        pas.escribir_ble = escribir
+        self.assertTrue(asyncio.run(pas.mandar_orden('UMB,60')))
+        self.assertEqual(pas.umbral, 60)
+        self.assertEqual(asyncio.run(pas.atender_rpc({'id': 8, 'method': 'get_umbral'})), 60)
+        self.assertTrue(asyncio.run(pas.mandar_orden('UMB,100')))
+        self.assertEqual(pas.umbral, 100)
+        self.assertEqual(enviadas, ['UMB,60', 'UMB,100'])
+
+    def test_umbral_fuera_de_rango_no_se_envia(self):
+        enviadas = []
+
+        async def escribir(orden):
+            enviadas.append(orden)
+
+        pas = p.Pasarela(self.tb, self.ruta, self.cola)
+        pas.escribir_ble = escribir
+        for mala in ('UMB,5', 'UMB,500', 'UMB,abc', 'UMB,'):
+            self.assertFalse(asyncio.run(pas.mandar_orden(mala)), mala)
+        self.assertEqual(enviadas, [])
+        self.assertEqual(pas.umbral, 100)                 # no cambia
+
+    def test_otras_ordenes_se_envian_sin_tocar_el_umbral(self):
+        enviadas = []
+
+        async def escribir(orden):
+            enviadas.append(orden)
+
+        pas = p.Pasarela(self.tb, self.ruta, self.cola)
+        pas.escribir_ble = escribir
+        self.assertTrue(asyncio.run(pas.mandar_orden('PITA,1')))
+        self.assertEqual(enviadas, ['PITA,1'])
+        self.assertEqual(pas.umbral, 100)
 
     def test_rpc_con_baston_desconectado(self):
         pas = p.Pasarela(self.tb, self.ruta, self.cola)

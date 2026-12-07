@@ -11,9 +11,10 @@ Hace lo que en el diseno hace la app del movil:
   - Avisa al familiar (SMS simulado en la consola) si una caida no se cancela o
     si se pide ayuda. La peticion de ayuda no se envia a la nube.
   - Envia choques, caidas y avisos de via a ThingsBoard con un POST HTTP. Si no
-    hay conexion, los guarda en una cola en disco y los reintenta (sin
-    duplicados: se reenvian con su ts).
-  - Cuenta los avisos de via por zona (ContadorZonas).
+    hay conexion, los guarda en una cola en disco (maximo MAX_COLA) y los
+    reintenta en orden, con su hora original (ts). Si ThingsBoard recibiera un
+    evento y se perdiera su confirmacion, ese evento podria llegar repetido.
+  - Cuenta los avisos de via por zona, contando usuarios distintos (ContadorZonas).
   - "Botones de la app": por teclado se puede escribir PITA,1 / PITA,0 / UMB,60.
   - Atiende tambien los RPC del dashboard ("buscar_baston" y "set_umbral") y se
     los pasa al baston por BLE.
@@ -55,6 +56,9 @@ TAM_ZONA_GRADOS = 0.001            # cuadricula de ~110 m x 90 m en Murcia
 SEGUNDOS_POR_PUNTO = 15            # la persona avanza un punto de la ruta cada 15 s
 TIMEOUT_RPC_MS = 20000
 PERIODO_REINTENTO_S = 15
+MAX_COLA = 500                     # eventos pendientes en disco; si hay mas, se descarta el mas antiguo
+UMBRAL_MIN_CM, UMBRAL_MAX_CM = 20, 200    # rango que acepta el baston (igual que en el M5)
+UMBRAL_DEFECTO_CM = 100
 
 # Ruta simulada: Plaza Circular -> Av. Alfonso X -> Santo Domingo -> Gran Via -> rio
 PUNTOS_RUTA = [
@@ -169,33 +173,40 @@ def construir_telemetria(evento, ruta, usuario=USUARIO, ahora_ms=None):
 
 
 class ContadorZonas:
-    """Cuenta cuantos avisos de via hay en cada zona.
+    """Cuenta cuantos USUARIOS DISTINTOS han avisado de un problema en cada zona.
 
-    Es un diccionario {zona_id: numero de avisos}. A cada aviso le anade la clave
-    avisos_misma_zona; en ThingsBoard, la alarma "Zona conflictiva" salta cuando
-    esa clave llega a 3.
+    Guarda {zona_id: conjunto de usuarios}. Un mismo usuario que avisa varias veces
+    en la zona cuenta una sola vez. A cada aviso le anade la clave avisos_misma_zona
+    (usuarios distintos de esa zona); en ThingsBoard, la alarma "Zona conflictiva"
+    salta cuando esa clave llega a 3.
     """
 
     def __init__(self):
-        self.avisos = {}
+        self.usuarios = {}      # zona_id -> usuarios que han avisado
+        self.avisos = {}        # zona_id -> numero de usuarios distintos
 
     def anotar(self, telemetria):
         v = telemetria['values']
         if v['evento'] != 'aviso_via':
             return
-        n = self.avisos.get(v['zona_id'], 0) + 1
-        self.avisos[v['zona_id']] = n
-        v['avisos_misma_zona'] = n
+        usuarios = self.usuarios.setdefault(v['zona_id'], set())
+        usuarios.add(v['usuario'])
+        self.avisos[v['zona_id']] = len(usuarios)
+        v['avisos_misma_zona'] = len(usuarios)
 
 
 # --------------------------------------------------------------------------
 # Cola persistente
 # --------------------------------------------------------------------------
 class Cola:
-    """Eventos pendientes de enviar, guardados en disco por si se corta la red."""
+    """Eventos pendientes de enviar, guardados en disco por si se corta la red.
 
-    def __init__(self, archivo=ARCHIVO_COLA):
+    Guarda como mucho `maximo` eventos: si se llena, descarta el mas antiguo.
+    """
+
+    def __init__(self, archivo=ARCHIVO_COLA, maximo=MAX_COLA):
         self.archivo = Path(archivo)
+        self.maximo = maximo
         self.items = []
         if self.archivo.exists():
             try:
@@ -208,6 +219,9 @@ class Cola:
 
     def anadir(self, telemetria):
         self.items.append(telemetria)
+        if len(self.items) > self.maximo:
+            del self.items[:len(self.items) - self.maximo]
+            print('[COLA] Llena: se descartan los eventos mas antiguos')
         self._guardar()
 
     def vaciar(self, enviar):
@@ -297,7 +311,7 @@ def orden_para_rpc(rpc):
             cm = int(float(params))
         except (TypeError, ValueError):
             return None
-        if 20 <= cm <= 200:
+        if UMBRAL_MIN_CM <= cm <= UMBRAL_MAX_CM:
             return 'UMB,{}'.format(cm)
     return None
 
@@ -314,7 +328,10 @@ class Pasarela:
         self.usuario = usuario
         self.escribir_ble = None        # funcion async(texto) cuando hay baston conectado
         self.candado = threading.Lock()  # los eventos llegan desde varios hilos
-        self.umbral = 100                # umbral de aviso del baston (cm), igual que en el M5
+        # Ultimo umbral (cm) mandado al baston desde esta pasarela, por teclado o por el
+        # dashboard. Vale 100 hasta que se manda uno: el M5 recuerda el suyo aunque se
+        # apague, pero no se lo dice a la pasarela.
+        self.umbral = UMBRAL_DEFECTO_CM
         self.sms_enviados = []           # avisos al familiar simulados
 
     def procesar(self, texto):
@@ -354,9 +371,31 @@ class Pasarela:
         print('[SMS -> {}] {}'.format(CONTACTO_EMERGENCIA, sms))
         self.sms_enviados.append(sms)
 
+    async def mandar_orden(self, orden):
+        """Escribe una orden al baston por BLE. Devuelve False si no se envio.
+
+        Es el unico camino de salida (teclado y RPC), asi que aqui se recuerda el
+        umbral: get_umbral siempre devuelve el ultimo UMB mandado.
+        """
+        cm = None
+        if orden.startswith('UMB,'):
+            try:
+                cm = int(float(orden.split(',')[1]))
+            except ValueError:
+                cm = None
+            if cm is None or not UMBRAL_MIN_CM <= cm <= UMBRAL_MAX_CM:
+                print('[BLE] Umbral no valido (de {} a {} cm): {}'.format(
+                    UMBRAL_MIN_CM, UMBRAL_MAX_CM, orden))
+                return False
+            orden = 'UMB,{}'.format(cm)
+        await self.escribir_ble(orden)
+        if cm is not None:
+            self.umbral = cm
+        return True
+
     async def atender_rpc(self, rpc):
         if rpc.get('method') == 'get_umbral':
-            # La rueda del dashboard pregunta el umbral actual al abrirse
+            # Un widget de umbral (rueda) puede preguntar el valor actual al abrirse
             print('[RPC] get_umbral ->', self.umbral)
             await asyncio.to_thread(self.tb.responder_rpc, rpc['id'], self.umbral)
             return self.umbral
@@ -366,10 +405,8 @@ class Pasarela:
         elif self.escribir_ble is None:
             resultado = {'ok': False, 'error': 'baston no conectado'}
         else:
-            await self.escribir_ble(orden)
+            await self.mandar_orden(orden)
             resultado = {'ok': True, 'orden': orden}
-            if orden.startswith('UMB,'):
-                self.umbral = int(orden.split(',')[1])
         print('[RPC]', rpc.get('method'), rpc.get('params'), '->', resultado)
         await asyncio.to_thread(self.tb.responder_rpc, rpc['id'], resultado)
         return resultado
@@ -461,7 +498,7 @@ async def bucle_ordenes_teclado(pasarela):
         if pasarela.escribir_ble is None:
             print('[BLE] El baston no esta conectado')
         else:
-            await pasarela.escribir_ble(orden)
+            await pasarela.mandar_orden(orden)
 
 
 async def principal(args):

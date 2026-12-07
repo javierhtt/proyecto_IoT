@@ -3,7 +3,7 @@ Simulador de varios usuarios anonimos del baston.
 
 Envia a ThingsBoard eventos como los que mandaria la pasarela de otras personas,
 para que el dashboard (mapa, tabla, contadores) tenga datos y se vea la regla
-de "3 avisos en la misma zona -> correo al ayuntamiento".
+de "3 avisos de usuarios distintos en la misma zona -> correo al ayuntamiento".
 
 Uso:
   python simulador_usuarios.py                 eventos variados de 5 usuarios

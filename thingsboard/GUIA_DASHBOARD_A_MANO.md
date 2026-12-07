@@ -61,6 +61,7 @@ En los ajustes del botón:
 - Dejad la llamada como **bidireccional** (*two-way*): **no** marquéis «Es comando de un solo sentido» (*Is one way command*).
 - **Tiempo de espera** (*Request timeout*): `10000` ms.
 - Si añadís el umbral, repetid el botón con `100` y `150`.
+- Alternativa a los tres botones: **Control widgets** → **Knob control**, con **método de escritura** (*Set value method*) `set_umbral`, **método de lectura** (*Get value method*) `get_umbral` y rango de 20 a 200. Al abrir el dashboard, la rueda pregunta el valor actual con `get_umbral`. Los nombres de los ajustes pueden variar un poco según la versión.
 
 Estos nombres de método son los que entiende `orden_para_rpc` en `pasarela/pasarela.py`. Si cambiáis uno aquí, hay que cambiarlo también allí.
 
@@ -68,7 +69,7 @@ Estos nombres de método son los que entiende `orden_para_rpc` en `pasarela/pasa
 
 **Añadir widget** → **Alarm widgets** → **Alarms table**. Fuente de alarmas: alias `Baston`. Título: `Alarmas`.
 
-Saldrán «Zona conflictiva», «Caida sin respuesta» y «Peticion de ayuda». Desde aquí se reconocen (*acknowledge*) y se borran (*clear*).
+Saldrán «Zona conflictiva» y «Caida sin respuesta». La regla «Peticion de ayuda» existe en el perfil, pero no salta nunca: la petición de ayuda no sube a ThingsBoard. Desde aquí se reconocen (*acknowledge*) y se borran (*clear*).
 
 ## 7. Tabla de eventos
 
@@ -99,4 +100,4 @@ Cuando funcione, avisad y borro el dashboard antiguo «Baston inteligente».
   - Los eventos son telemetría (series temporales con fecha).
   - `baston_conectado` es un atributo: es un estado y solo importa su valor actual.
 - **RPC**: el botón envía `buscar_baston` al dispositivo. La pasarela lo recibe por HTTP, lo traduce a `PITA,1` y lo manda al M5 por BLE. Después responde a ThingsBoard si ha funcionado.
-- **Contador de avisos**: lo calcula la pasarela con un diccionario por zona (`ContadorZonas`). ThingsBoard solo compara `avisos_misma_zona ≥ 3` para lanzar la alarma, y la alarma dispara el correo al ayuntamiento.
+- **Contador de avisos**: lo calcula la pasarela guardando, por zona, los usuarios distintos que han avisado (`ContadorZonas`). ThingsBoard solo compara `avisos_misma_zona ≥ 3` para lanzar la alarma, y la alarma dispara el correo al ayuntamiento.

@@ -12,10 +12,14 @@ Proyecto final de Internet de Nueva Generación y Tratamiento de Datos (curso 20
 |---|---|
 | `m5/baston_m5.py` | Firmware del M5 (UIFlow2 / MicroPython). Solo usa BLE. |
 | `pasarela/pasarela.py` | Programa del portátil: BLE ↔ M5 y HTTP ↔ ThingsBoard. |
-| `pasarela/simulador_usuarios.py` | Eventos de varios usuarios anónimos para el mapa y la regla de las 3 avisos. |
+| `pasarela/simulador_usuarios.py` | Eventos de varios usuarios anónimos para el mapa y la regla de los 3 avisos. |
 | `thingsboard/CONFIGURACION_THINGSBOARD.md` | Dispositivo, alarmas, notificaciones y dashboard. |
 | `thingsboard/GUIA_DASHBOARD_A_MANO.md` | Paso a paso para montar el dashboard a mano. |
 | `pruebas/` | Pruebas automáticas (en el PC, sin hardware). |
+| `REFERENCIA_PROGRAMAS.md` | Qué hace cada comando, constante y función del M5 y de la pasarela. |
+| `ENTORNO_Y_REPOSITORIO.md` | Cómo replicar el entorno en Linux y cómo subir el proyecto a git. |
+| `docs/` | Imágenes de la memoria: arquitectura del diseño, arquitectura del prototipo y portada. |
+| `Enunciado_Proyecto.pdf` | Enunciado de la asignatura. |
 
 ## Requisitos
 
@@ -29,7 +33,7 @@ Proyecto final de Internet de Nueva Generación y Tratamiento de Datos (curso 20
 python -m unittest discover -s pruebas -v
 ```
 
-Comprueban la detección de choques y caídas, los botones, los pitidos y el formato de los mensajes BLE. También prueban la pasarela contra un ThingsBoard falso: envío, cola sin conexión, RPC y simulador.
+Comprueban la detección de choques y caídas, los botones, los estados del bastón (pregunta, alarma, apagado), los pitidos, el umbral guardado, la cola de eventos del M5 y el formato de los mensajes BLE. También prueban la pasarela contra un ThingsBoard falso: envío, cola sin conexión, contador de zonas, RPC, umbral y simulador.
 
 ## Puesta en marcha paso a paso
 
@@ -39,7 +43,7 @@ Cada paso funciona por sí solo. No paséis al siguiente hasta que el anterior f
 
 1. Conectad la unidad ToF al puerto A.
 2. En UIFlow2, cread un proyecto en **modo Python** y pegad `m5/baston_m5.py`. Guardadlo en el M5 con el botón **descargar al dispositivo** de la WebTerminal (la cajita con flecha, a la derecha del ▶) y reiniciad el M5.
-   - **No uséis el ▶ con este programa.** Envía el código tecleándolo por WiFi y, con archivos largos, pierde saltos de línea. Salen errores aleatorios con `File "<stdin>"` (`invalid syntax`, `unexpected indent`, etc.).
+   - **No uséis el ▶ con este programa.** Es solo la herramienta de programación de UIFlow, que manda el código al M5 tecleándolo línea a línea (el programa del bastón no usa WiFi para nada). Con archivos largos pierde saltos de línea y salen errores aleatorios con `File "<stdin>"` (`invalid syntax`, `unexpected indent`, etc.).
    - Guardado así, el M5 arranca el bastón solo cada vez que se enciende.
 3. **Antes de nada, comprobad el ToF.** Acercad la mano. La pantalla debe mostrar `Distancia: NN cm [NNN mm]`, y los pitidos y LEDs se aceleran al acercarse. A 5 cm o menos suena un único pitido continuo.
    - Si sale `Distancia: --` siempre, mirad la consola. Si aparece `[TOF] No disponible`, añadid la unidad ToF en el modo **bloques** de UIFlow, mirad en la pestaña **Python** el `import`, el constructor y el método que genera, y corregid la clase `SensorDistancia` para que coincidan.
@@ -67,7 +71,7 @@ python pasarela.py --sin-tb
 
 - Debe aparecer `[BLE] Conectado al baston`, y en el M5 `Movil: conectado`. Los eventos pendientes llegan solos.
 - Cada botón pulsado sale en la consola como `[BLE] <- AV,3,0` y `[PASARELA] Evento: {...}`.
-- Escribid `PITA,1` en la consola: el M5 pita en azul (modo «buscar mi bastón»). Con `PITA,0` para, y con `UMB,50` cambia el umbral.
+- Escribid `PITA,1` en la consola: el M5 pita en azul (modo «buscar mi bastón»). Con `PITA,0` para, y con `UMB,50` cambia el umbral (de 20 a 200 cm; fuera de ese rango la pasarela no lo envía). Para volver al de por defecto: `UMB,100`.
 
 ### Paso 3: portátil → ThingsBoard por HTTP (sin M5)
 
@@ -75,7 +79,7 @@ python pasarela.py --sin-tb
 2. Ejecutad `python pasarela.py --sin-ble` y escribid mensajes como si fuerais el bastón:
    `CH,1,0,3.2,25` · `CA,2,0,F` · `AV,3,0` · `AY,4,0`
 3. Comprobad que aparecen en **Última telemetría** de `Baston-JJ`.
-4. Cortad la WiFi, escribid un evento (en la consola sale `Pendientes: 1`) y volved a conectar: se reenvía solo en unos 15 s.
+4. Cortad la WiFi, escribid un evento (en la consola sale `Pendientes: 1`) y volved a conectar: se reenvía solo en unos 15 s. La cola en disco guarda hasta 500 eventos; si se llenara, descarta los más antiguos.
 
 ### Paso 4: todo junto
 
@@ -97,7 +101,9 @@ El conteo de avisos por zona lo hace la pasarela (clase `ContadorZonas`), no Thi
 python simulador_usuarios.py --zona-conflictiva
 ```
 
-Envía 15 eventos de 5 usuarios anónimos. Tres de ellos son avisos de vía de tres usuarios distintos en la misma zona. En la consola se ve `avisos en la zona: 1, 2, 3`, y al llegar a 3 saltan la alarma «Zona conflictiva» y el correo al ayuntamiento.
+Envía 12 eventos de 5 usuarios anónimos y, con `--zona-conflictiva`, 3 más: avisos de vía de tres usuarios distintos en la misma zona (15 en total). En la consola se ve `avisos en la zona: 1, 2, 3`, y al llegar a 3 saltan la alarma «Zona conflictiva» y el correo al ayuntamiento.
+
+El contador cuenta **usuarios distintos**: si la misma persona avisa varias veces en una zona, cuenta una sola vez. Con `--sin-tb` solo se imprime lo que se enviaría.
 
 ## Guion sugerido para el vídeo
 
