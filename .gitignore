@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.venv/
+pasarela/token.txt
+pasarela/cola_eventos.json
