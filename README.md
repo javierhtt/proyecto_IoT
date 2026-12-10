@@ -12,9 +12,11 @@ Proyecto final de Internet de Nueva Generación y Tratamiento de Datos (curso 20
 |---|---|
 | `m5/baston_m5.py` | Firmware del M5 (UIFlow2 / MicroPython). Solo usa BLE. |
 | `pasarela/pasarela.py` | Programa del portátil: BLE ↔ M5 y HTTP ↔ ThingsBoard. |
-| `pasarela/simulador_usuarios.py` | Eventos de varios usuarios anónimos para el mapa y la regla de los 3 avisos. |
-| `thingsboard/CONFIGURACION_THINGSBOARD.md` | Dispositivo, alarmas, notificaciones y dashboard. |
+| `pasarela/pasarela_web.py` | La misma pasarela manejada desde una web local (Flask): esquema de conexiones, umbral, buscar bastón, simular eventos y cobertura. |
+| `pasarela/simulador_usuarios.py` | Escenario fijo de eventos de varios usuarios anónimos para el mapa y la regla de los 3 usuarios distintos por zona. |
+| `thingsboard/CONFIGURACION_THINGSBOARD.md` | Dispositivo, zonas, rule chains, alarma, notificación al ayuntamiento, dashboard y decisiones de diseño. |
 | `thingsboard/GUIA_DASHBOARD_A_MANO.md` | Paso a paso para montar el dashboard a mano. |
+| `thingsboard/*.json` | Exportaciones del dashboard y de las rule chains, para importarlas. |
 | `pruebas/` | Pruebas automáticas (en el PC, sin hardware). |
 | `REFERENCIA_PROGRAMAS.md` | Qué hace cada comando, constante y función del M5 y de la pasarela. |
 | `ENTORNO_Y_REPOSITORIO.md` | Cómo replicar el entorno en Linux y cómo subir el proyecto a git. |
@@ -24,7 +26,7 @@ Proyecto final de Internet de Nueva Generación y Tratamiento de Datos (curso 20
 ## Requisitos
 
 - M5Stack Fire con UIFlow2 y la unidad **ToF VL53L0X** en el puerto A (rojo).
-- Python 3.10 o superior con `bleak`: `pip install -r pasarela/requirements.txt`.
+- Python 3.10 o superior con `bleak` y `flask`: `pip install -r pasarela/requirements.txt`.
 - Bluetooth activado en el portátil.
 
 ## Pruebas automáticas
@@ -33,7 +35,7 @@ Proyecto final de Internet de Nueva Generación y Tratamiento de Datos (curso 20
 python -m unittest discover -s pruebas -v
 ```
 
-Comprueban la detección de choques y caídas, los botones, los estados del bastón (pregunta, alarma, apagado), los pitidos, el umbral guardado, la cola de eventos del M5 y el formato de los mensajes BLE. También prueban la pasarela contra un ThingsBoard falso: envío, cola sin conexión, contador de zonas, RPC, umbral y simulador.
+Comprueban la detección de choques y caídas, los botones, los estados del bastón (pregunta, alarma, apagado), los pitidos, el umbral guardado, la cola de eventos del M5 y el formato de los mensajes BLE. También prueban la pasarela contra un ThingsBoard falso: envío, cola sin conexión, RPC, umbral, la web de la pasarela y el escenario del simulador.
 
 ## Puesta en marcha paso a paso
 
@@ -89,31 +91,88 @@ python pasarela.py
 
 M5 → BLE → portátil → HTTP → ThingsBoard, y además los RPC del dashboard hacia el M5.
 
+### Alternativa: la pasarela desde el navegador
+
+En vez de la consola, se puede usar `pasarela_web.py`, que hace lo mismo que `pasarela.py` (usa su misma clase `Pasarela`) pero con una página web en **http://127.0.0.1:5000** (solo accesible desde el propio portátil):
+
+```
+python pasarela_web.py              # M5 por BLE + ThingsBoard
+python pasarela_web.py --sin-tb     # sin nube
+python pasarela_web.py --sin-ble    # sin M5: el bastón se simula desde la web
+```
+
+- Esquema bastón ↔ móvil ↔ nube: cada línea está en verde si esa conexión funciona y en gris si no.
+- Cambiar el umbral (de 20 a 200 cm) y «buscar mi bastón».
+- Botones para simular eventos del bastón (choque, caídas, aviso de vía, ayuda), aunque no esté el M5.
+- Interruptor «Cobertura del móvil» para simular que se queda sin red y ver cómo se llena y se vacía la cola.
+- Últimos eventos (y si están en la nube, en cola o solo como SMS), SMS al familiar y consola.
+
 ### Paso 5: ThingsBoard
 
-Las alarmas y las notificaciones ya están configuradas; están descritas en `thingsboard/CONFIGURACION_THINGSBOARD.md`. El dashboard se monta a mano con `thingsboard/GUIA_DASHBOARD_A_MANO.md`.
+Todo lo de la nube está descrito en `thingsboard/CONFIGURACION_THINGSBOARD.md`, y el dashboard en `thingsboard/GUIA_DASHBOARD_A_MANO.md` (o se importa del JSON).
 
-El conteo de avisos por zona lo hace la pasarela (clase `ContadorZonas`), no ThingsBoard.
+En resumen:
+- La pasarela solo dice qué pasó y dónde.
+- ThingsBoard crea un *asset* por zona y cuenta en él los **usuarios distintos** con incidencias (choques, caídas y avisos de vía).
+- Al llegar a 3, la zona pasa a conflictiva y salta su alarma. El ayuntamiento recibe una notificación con una propuesta de actuación.
+- Cuando el ayuntamiento resuelve la zona (Clear), la zona vuelve a 0.
 
-### Paso 6: datos de otros usuarios y la regla de los 3 avisos
+### Paso 6: datos de otros usuarios y la regla de los 3 usuarios distintos
 
 ```
-python simulador_usuarios.py --zona-conflictiva
+python simulador_usuarios.py                          # escenario base: zonas verdes y naranjas
+python simulador_usuarios.py --zona-conflictiva       # + una zona con 3 usuarios distintos
+python simulador_usuarios.py --zona-conflictiva choque   # o caida, aviso_via, mixta
 ```
 
-Envía 12 eventos de 5 usuarios anónimos y, con `--zona-conflictiva`, 3 más: avisos de vía de tres usuarios distintos en la misma zona (15 en total). En la consola se ve `avisos en la zona: 1, 2, 3`, y al llegar a 3 saltan la alarma «Zona conflictiva» y el correo al ayuntamiento.
+El escenario es **fijo**: siempre los mismos usuarios en las mismas zonas.
+- Las zonas son las de 4 sitios del casco antiguo, separados entre 400 y 900 m:
 
-El contador cuenta **usuarios distintos**: si la misma persona avisa varias veces en una zona, cuenta una sola vez. Con `--sin-tb` solo se imprime lo que se enviaría.
+  | Sitio | Zona | Escenario base |
+  |---|---|---|
+  | Plaza Circular | 37.992,-1.131 | 2 usuarios (naranja) |
+  | Campus de La Merced | 37.989,-1.128 | 1 usuario (verde) |
+  | Plaza de las Flores | 37.986,-1.133 | 2 usuarios (naranja) |
+  | Catedral | 37.984,-1.129 | La zona conflictiva |
+
+- El escenario base no lleva ninguna zona a 3 usuarios.
+- `--zona-conflictiva` añade 3 usuarios distintos en la zona de la Catedral. Salta la alarma «Zona conflictiva» y llega la notificación al ayuntamiento.
+- La **causa** decide qué incidencia domina en esa zona y, por tanto, qué propuesta hace ThingsBoard:
+
+  | Causa | Propuesta |
+  |---|---|
+  | `aviso_via` (por defecto) | Revisar la vía |
+  | `choque` | Retirar mobiliario y podar vegetación |
+  | `caida` | Rebajar bordillos y reparar pavimento |
+  | `mixta` | Inspección técnica (empate) |
+
+  Todas las causas usan la misma zona. Para enseñar otra propuesta, primero borrad la alarma (Clear): la zona vuelve a 0 y la siguiente causa domina.
+
+**Límite del plan gratuito:** ThingsBoard Cloud gratuito permite **5 assets**, y cada zona es uno. Si se pasa del límite, la rule chain no puede crear la zona y esos eventos no cuentan para ninguna (siguen guardándose en el bastón). Para no llegar nunca:
+- la ubicación simulada de la pasarela recorre esos **4 sitios**: da un paseo de un minuto por cada uno (sin salir de su celda) y salta al siguiente, como si fuera en tranvía; la web de la pasarela muestra en qué sitio está;
+- el simulador usa exactamente esas 4.
+
+Así, por muchas pruebas que se hagan con el M5, todo cae siempre en las mismas 4 zonas. Si quedan zonas viejas de otras pruebas, borradlas (**Entities → Assets**, perfil `Zona`).
+
+Como los usuarios son siempre los mismos, repetir el envío no sube la cuenta de usuarios distintos. Con `--sin-tb` solo se imprime lo que se enviaría.
 
 ## Guion sugerido para el vídeo
 
+Antes de grabar, borrad los assets de zona en ThingsBoard (**Entities → Assets**, perfil `Zona`) para empezar de cero.
+
 1. Arquitectura y reparto del diseño frente al prototipo.
 2. Proximidad con el ToF: pitidos y LEDs.
-3. Choque: aparece en la consola de la pasarela y en el dashboard.
+3. Choque: aparece en la web de la pasarela y en la tabla de eventos del dashboard.
 4. Caída simulada:
    - cancelada con A: se registra en ThingsBoard como `cancelada`;
-   - otra sin cancelar: `[SMS -> familiar]` en la consola de la pasarela (lo hace el «móvil») y alarma «Caída sin respuesta» en el dashboard.
-5. Botón B → `[SMS -> familiar] Peticion de ayuda` en la consola; no sube a la nube, como dice el diseño. Botón C → aviso de vía.
-6. «Buscar mi bastón»: escribid `PITA,1` en la consola de la pasarela (el botón de la app) o pulsad «BUSCAR BASTON» en el dashboard. El umbral se cambia con `UMB,50`.
-7. Simulador `--zona-conflictiva` → alarma de zona → correo al ayuntamiento.
-8. Robustez: apagar el BLE o la WiFi, generar eventos y ver que llegan después.
+   - otra sin cancelar: SMS al familiar en la web de la pasarela. Lo hace el «móvil» sin depender de la nube; la nube solo registra la caída.
+5. Botón B → SMS al familiar por petición de ayuda. No sube a la nube, como dice el diseño.
+6. «Buscar mi bastón» y cambio de umbral desde la web de la pasarela (la app del usuario).
+7. Avisos con el M5. La pasarela pasa un minuto en cada sitio (Plaza Circular, La Merced, Plaza de las Flores, Catedral, y vuelta); la web muestra en cuál estáis. Cada evento del M5 suma al usuario `u-jj01` a esa zona, que sale **verde** en el mapa.
+8. `python simulador_usuarios.py`: llegan otros usuarios. El escenario base pone 2 usuarios en la Plaza Circular y en la Plaza de las Flores, y 1 en La Merced.
+   - Si el M5 dejó un evento en la Plaza Circular o en la Plaza de las Flores, esa zona llega a **3 usuarios distintos**: se pone roja y llega la notificación al ayuntamiento con la propuesta y el botón «Ver en el mapa». **El bastón real es uno de los tres.**
+   - Las demás quedan verdes o naranjas.
+   - Para que salga seguro, dejad al menos un aviso con el M5 en el primer minuto después de arrancar la pasarela (Plaza Circular).
+9. `python simulador_usuarios.py --zona-conflictiva choque`: la zona de la Catedral también se vuelve conflictiva, con otra propuesta.
+10. El ayuntamiento resuelve una zona (Clear en la tabla de alarmas): la zona vuelve a gris y el contador baja.
+11. Robustez: quitar la cobertura desde la web de la pasarela (o apagar el BLE), generar eventos y ver que llegan después.

@@ -6,7 +6,7 @@ Pasarela del baston inteligente: el portatil hace de "movil".
 
 Hace lo que en el diseno hace la app del movil:
   - Recibe por BLE los eventos del baston (choque, caida, aviso de via, ayuda).
-  - Les anade la ubicacion (simulada: una ruta por el centro de Murcia), la zona,
+  - Les anade la ubicacion (simulada: un paseo por 4 sitios del centro de Murcia), la zona,
     un usuario anonimo y un identificador de evento.
   - Avisa al familiar (SMS simulado en la consola) si una caida no se cancela o
     si se pide ayuda. La peticion de ayuda no se envia a la nube.
@@ -14,7 +14,8 @@ Hace lo que en el diseno hace la app del movil:
     hay conexion, los guarda en una cola en disco (maximo MAX_COLA) y los
     reintenta en orden, con su hora original (ts). Si ThingsBoard recibiera un
     evento y se perdiera su confirmacion, ese evento podria llegar repetido.
-  - Cuenta los avisos de via por zona, contando usuarios distintos (ContadorZonas).
+  - No cuenta nada por zona: los usuarios distintos de cada zona los cuenta
+    ThingsBoard (rule chain "Zonas"), que recibe los eventos de todos los usuarios.
   - "Botones de la app": por teclado se puede escribir PITA,1 / PITA,0 / UMB,60.
   - Atiende tambien los RPC del dashboard ("buscar_baston" y "set_umbral") y se
     los pasa al baston por BLE.
@@ -30,7 +31,6 @@ TB_TOKEN o del archivo token.txt junto a este script (no se sube a git).
 import argparse
 import asyncio
 import json
-import math
 import os
 import sys
 import threading
@@ -60,14 +60,21 @@ MAX_COLA = 500                     # eventos pendientes en disco; si hay mas, se
 UMBRAL_MIN_CM, UMBRAL_MAX_CM = 20, 200    # rango que acepta el baston (igual que en el M5)
 UMBRAL_DEFECTO_CM = 100
 
-# Ruta simulada: Plaza Circular -> Av. Alfonso X -> Santo Domingo -> Gran Via -> rio
-PUNTOS_RUTA = [
-    (37.99195, -1.13055),
-    (37.98940, -1.13030),
-    (37.98690, -1.13010),
-    (37.98470, -1.12920),
-    (37.98250, -1.12880),
+# Recorrido simulado de la persona: 4 sitios del casco antiguo de Murcia, separados entre
+# 400 y 900 m. En cada uno da un paseo corto (un minuto) y luego va al siguiente (en
+# tranvia, por ejemplo); al llegar al ultimo vuelve por el mismo orden. Cada sitio es el
+# centro de una celda de la cuadricula y su paseo no sale de ella: asi los eventos del
+# baston real caen siempre en las mismas 4 zonas que usa el simulador de usuarios. El plan
+# gratuito de ThingsBoard permite 5 assets y cada zona es uno, asi que nunca se pasa del limite.
+SITIOS = [
+    ('Plaza Circular', 37.992, -1.131),
+    ('Campus de La Merced', 37.989, -1.128),
+    ('Plaza de las Flores', 37.986, -1.133),
+    ('Catedral', 37.984, -1.129),
 ]
+# Paseo por cada sitio: desplazamientos (lat, lon) desde su centro, unos 70 m en total.
+# La celda mide 0.001 grados, asi que hay que quedarse a menos de 0.0005 del centro.
+PASEO = [(-0.0003, -0.0002), (-0.0001, 0.0001), (0.0001, -0.0001), (0.0003, 0.0002)]
 
 TIPOS = {
     'CH': 'choque',
@@ -81,25 +88,26 @@ RESULTADOS_CAIDA = {'C': 'cancelada', 'F': 'aviso_familiar'}
 # --------------------------------------------------------------------------
 # Ubicacion y zonas
 # --------------------------------------------------------------------------
-def interpolar_ruta(puntos, paso_m=25):
-    """Divide la ruta en puntos separados unos paso_m metros."""
-    ruta = []
-    for (la1, lo1), (la2, lo2) in zip(puntos, puntos[1:]):
-        dist_m = math.hypot((la2 - la1) * 111_000,
-                            (lo2 - lo1) * 111_000 * math.cos(math.radians(la1)))
-        n = max(1, int(dist_m // paso_m))
-        for i in range(n):
-            f = i / n
-            ruta.append((round(la1 + (la2 - la1) * f, 6), round(lo1 + (lo2 - lo1) * f, 6)))
-    ruta.append(puntos[-1])
-    return ruta
+def recorrido(sitios=SITIOS, paseo=PASEO):
+    """Puntos del recorrido: el paseo de cada sitio, uno detras de otro."""
+    return [(round(lat + dlat, 6), round(lon + dlon, 6))
+            for _, lat, lon in sitios for dlat, dlon in paseo]
+
+
+def sitio_de(lat, lon, sitios=SITIOS):
+    """Nombre del sitio cuya celda contiene el punto, o '' si no es ninguno."""
+    zona = zona_de(lat, lon)
+    for nombre, la, lo in sitios:
+        if zona_de(la, lo) == zona:
+            return nombre
+    return ''
 
 
 class Ruta:
     """Posicion simulada que avanza con el tiempo (ida y vuelta)."""
 
-    def __init__(self, puntos=PUNTOS_RUTA, segundos_por_punto=SEGUNDOS_POR_PUNTO, inicio=None):
-        self.ruta = interpolar_ruta(puntos)
+    def __init__(self, sitios=SITIOS, segundos_por_punto=SEGUNDOS_POR_PUNTO, inicio=None):
+        self.ruta = recorrido(sitios)
         self.segundos_por_punto = segundos_por_punto
         self.inicio = time.time() if inicio is None else inicio
 
@@ -114,15 +122,13 @@ class Ruta:
 
 
 def zona_de(lat, lon, tam=TAM_ZONA_GRADOS):
-    """Celda de la cuadricula: texto legible y un identificador numerico.
+    """Celda de la cuadricula que contiene el punto, como texto 'lat,lon' de su centro.
 
-    El identificador es numerico porque los campos calculados de ThingsBoard
-    solo trabajan con series temporales numericas.
+    ThingsBoard usa este texto para crear o buscar el asset de la zona ("Zona <texto>").
     """
     fila = int(round(lat / tam))
     col = int(round((lon + 180) / tam))
-    texto = '{:.3f},{:.3f}'.format(fila * tam, col * tam - 180)
-    return texto, fila * 1_000_000 + col
+    return '{:.3f},{:.3f}'.format(fila * tam, col * tam - 180)
 
 
 # --------------------------------------------------------------------------
@@ -156,43 +162,18 @@ def construir_telemetria(evento, ruta, usuario=USUARIO, ahora_ms=None):
     ahora_ms = int(time.time() * 1000) if ahora_ms is None else ahora_ms
     ts = ahora_ms - evento['edad_s'] * 1000
     lat, lon = ruta.posicion(ts / 1000)
-    zona, zona_id = zona_de(lat, lon)
     valores = {
         'evento': evento['tipo'],
         'usuario': usuario,
         'id_evento': '{}-{}-{}'.format(usuario, evento['seq'], ts),
         'latitude': lat,
         'longitude': lon,
-        'zona': zona,
-        'zona_id': zona_id,
+        'zona': zona_de(lat, lon),
     }
     for clave in ('intensidad_g', 'distancia_cm', 'resultado'):
         if clave in evento:
             valores[clave] = evento[clave]
     return {'ts': ts, 'values': valores}
-
-
-class ContadorZonas:
-    """Cuenta cuantos USUARIOS DISTINTOS han avisado de un problema en cada zona.
-
-    Guarda {zona_id: conjunto de usuarios}. Un mismo usuario que avisa varias veces
-    en la zona cuenta una sola vez. A cada aviso le anade la clave avisos_misma_zona
-    (usuarios distintos de esa zona); en ThingsBoard, la alarma "Zona conflictiva"
-    salta cuando esa clave llega a 3.
-    """
-
-    def __init__(self):
-        self.usuarios = {}      # zona_id -> usuarios que han avisado
-        self.avisos = {}        # zona_id -> numero de usuarios distintos
-
-    def anotar(self, telemetria):
-        v = telemetria['values']
-        if v['evento'] != 'aviso_via':
-            return
-        usuarios = self.usuarios.setdefault(v['zona_id'], set())
-        usuarios.add(v['usuario'])
-        self.avisos[v['zona_id']] = len(usuarios)
-        v['avisos_misma_zona'] = len(usuarios)
 
 
 # --------------------------------------------------------------------------
@@ -320,11 +301,10 @@ def orden_para_rpc(rpc):
 # Programa principal
 # --------------------------------------------------------------------------
 class Pasarela:
-    def __init__(self, tb, ruta, cola, contador=None, usuario=USUARIO):
+    def __init__(self, tb, ruta, cola, usuario=USUARIO):
         self.tb = tb
         self.ruta = ruta
         self.cola = cola
-        self.contador = contador
         self.usuario = usuario
         self.escribir_ble = None        # funcion async(texto) cuando hay baston conectado
         self.candado = threading.Lock()  # los eventos llegan desde varios hilos
@@ -344,8 +324,6 @@ class Pasarela:
             print('[PASARELA] Mensaje no valido:', texto)
             return None
         telemetria = construir_telemetria(evento, self.ruta, self.usuario)
-        if self.contador:
-            self.contador.anotar(telemetria)
         print('[PASARELA] Evento:', json.dumps(telemetria['values'], ensure_ascii=False))
         v = telemetria['values']
         # Como en el diseno, el aviso al familiar lo hace el movil directamente
@@ -508,7 +486,7 @@ async def principal(args):
         if not token:
             sys.exit('Falta el token: crea pasarela/token.txt o define TB_TOKEN.')
         tb = ClienteThingsBoard(token)
-    pasarela = Pasarela(tb, Ruta(), Cola(), ContadorZonas())
+    pasarela = Pasarela(tb, Ruta(), Cola())
     tareas = []
     if args.sin_ble:
         tareas.append(bucle_teclado(pasarela))

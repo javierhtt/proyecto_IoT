@@ -1,0 +1,21 @@
+En el bastón
+
+Aviso de obstáculos: detecta lo que hay delante y a la altura del pecho y la cabeza, y vibra más fuerte cuanto más cerca está.
+Registro de golpes y esquivas: cuando choca o detecta un obstáculo, lo guarda como evento.
+Detección de caídas: la detecta con el acelerómetro y la confirma con el giroscopio. Después pregunta "¿estás bien?" con vibración y pitido.
+Botón 1, cancelar: si la persona está bien, lo pulsa y no se avisa a nadie. Si no lo pulsa, se avisa al familiar y se escala al 112, y el bastón hace sonar una alarma.
+Botón 2, pedir ayuda: con pulsación larga, avisa al familiar con la ubicación si la persona se desorienta o se pierde.
+Botón 3, reportar: marca un problema de la vía pública (obra, acera estrecha…).
+Buscar mi bastón: desde la app del móvil, el bastón pita para que la persona lo encuentre por el sonido.
+Encendido y apagado: pulsando cinco veces seguidas el botón 1.
+
+En el móvil (solo pasarela)
+
+Añade la ubicación GPS a cada evento y lo envía a la nube; si no hay cobertura, lo guarda y lo envía después.
+
+En la nube
+
+Alertas: avisa al familiar y escala al 112 ante una caída sin respuesta o una petición de ayuda.
+Zonas conflictivas: junta los golpes, las esquivas, las caídas y los reportes de muchos usuarios por tramo de calle.
+Propuestas al ayuntamiento: genera propuestas fijas de mejora, como podar, retirar mobiliario o rebajar un bordillo.
+Dashboards: uno para el familiar y otro para el ayuntamiento, con el mapa de calor y las propuestas.

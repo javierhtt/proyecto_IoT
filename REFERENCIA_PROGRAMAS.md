@@ -1,6 +1,6 @@
 # Referencia de los programas: qué hace cada cosa
 
-Este documento describe todo lo que hace cada parte del prototipo del bastón inteligente: el programa del M5 (`m5/baston_m5.py`), la pasarela (`pasarela/pasarela.py`) y, brevemente, el simulador de usuarios. Para la puesta en marcha paso a paso, mirad el `README.md`.
+Este documento describe todo lo que hace cada parte del prototipo del bastón inteligente: el programa del M5 (`m5/baston_m5.py`), la pasarela (`pasarela/pasarela.py` y su versión web `pasarela/pasarela_web.py`) y el simulador de usuarios. La configuración de la nube está en `thingsboard/CONFIGURACION_THINGSBOARD.md`. Para la puesta en marcha paso a paso, mirad el `README.md`.
 
 ## 0. Visión general
 
@@ -13,8 +13,8 @@ Este documento describe todo lo que hace cada parte del prototipo del bastón in
 | Pieza | Papel |
 |---|---|
 | **M5 (bastón)** | Mide la distancia a los obstáculos, detecta choques y caídas, lee los botones y avisa con pitidos, LEDs y pantalla. Solo habla por BLE. Nunca usa WiFi. |
-| **Pasarela (portátil)** | Hace de app del móvil. Recibe los eventos del M5, les añade ubicación, zona, usuario e identificador, avisa al familiar (SMS simulado), los sube a ThingsBoard y reenvía al M5 las órdenes del dashboard. |
-| **ThingsBoard** | Guarda los datos, los muestra en el dashboard, evalúa las alarmas y manda las notificaciones. |
+| **Pasarela (portátil)** | Hace de app del móvil. Recibe los eventos del M5, les añade ubicación, zona, usuario e identificador, avisa al familiar (SMS simulado), los sube a ThingsBoard y reenvía al M5 las órdenes de la app (teclado o web) y los RPC de ThingsBoard. |
+| **ThingsBoard** | Guarda los datos, cuenta los usuarios distintos con incidencias en cada zona (un *asset* por zona), lanza la alarma de zona conflictiva, propone una actuación al ayuntamiento con una notificación y lo muestra todo en el dashboard. |
 
 ### Protocolo BLE entre el M5 y la pasarela
 
@@ -260,8 +260,8 @@ Hace lo que en el diseño hace la app del móvil.
 3. Avisa al familiar con un SMS simulado en la consola si una caída no se cancela o si se pide ayuda.
 4. Sube a ThingsBoard los choques, las caídas y los avisos de vía. **La petición de ayuda no se sube a la nube.**
 5. Si no hay conexión, guarda los eventos en disco (hasta 500) y los reintenta en orden, con su hora original. Si ThingsBoard recibiera un evento y se perdiera su confirmación, ese evento podría llegar repetido.
-6. Cuenta los avisos de vía por zona, contando usuarios distintos.
-7. Atiende las órdenes del dashboard («buscar bastón», cambiar umbral) y se las pasa al M5 por BLE.
+6. **No cuenta nada por zona**: los usuarios distintos de cada zona los cuenta ThingsBoard, que recibe los eventos de todos los usuarios.
+7. Atiende los RPC de ThingsBoard («buscar bastón», cambiar umbral) y se los pasa al M5 por BLE. El dashboard ya no tiene botones RPC: estas órdenes se dan desde la web de la pasarela.
 8. Permite escribir órdenes por teclado, como si fueran los botones de la app.
 
 ### 2.2 Cómo se ejecuta
@@ -320,7 +320,8 @@ Si el bastón no está conectado, responde `[BLE] El baston no esta conectado`.
 | `PERIODO_REINTENTO_S` | 15 | Cada cuánto se reintenta enviar lo pendiente |
 | `MAX_COLA` | 500 | Eventos pendientes que guarda la cola en disco |
 | `UMBRAL_MIN_CM`, `UMBRAL_MAX_CM`, `UMBRAL_DEFECTO_CM` | 20, 200, 100 | Rango válido del umbral y valor inicial |
-| `PUNTOS_RUTA` | 5 coordenadas | Ruta simulada por el centro de Murcia |
+| `SITIOS` | 4 sitios | Plaza Circular, Campus de La Merced, Plaza de las Flores y Catedral, separados entre 400 y 900 m. Cada uno es el centro de una celda de la cuadrícula. Son las mismas zonas que usa el simulador, así que nunca se pasa del límite de 5 assets del plan gratuito de ThingsBoard |
+| `PASEO` | 4 desplazamientos | El paseo corto (unos 70 m) que da la persona en cada sitio, sin salir de su celda |
 | `TIPOS` | `CH→choque`, `CA→caida`, `AV→aviso_via`, `AY→ayuda` | Traducción de los códigos del M5 |
 | `RESULTADOS_CAIDA` | `C→cancelada`, `F→aviso_familiar` | Resultado de una caída |
 
@@ -330,10 +331,11 @@ Si el bastón no está conectado, responde `[BLE] El baston no esta conectado`.
 
 | Función o clase | Qué hace |
 |---|---|
-| `interpolar_ruta(puntos, paso_m=25)` | Rellena la ruta con un punto cada 25 m entre cada par de coordenadas. |
+| `recorrido(sitios, paseo)` | Los puntos del recorrido: el paseo de cada sitio, uno detrás de otro. Entre un sitio y el siguiente la persona «salta», como si fuera en tranvía. Así no pasa por otras celdas, que gastarían assets. |
+| `sitio_de(lat, lon)` | Nombre del sitio cuya celda contiene el punto, o `''`. La web de la pasarela lo muestra junto a la zona. |
 | `Ruta` | Posición simulada que avanza con el tiempo, de ida y vuelta. |
 | `Ruta.posicion(instante)` | Devuelve `(lat, lon)` de dónde estaba la persona en ese instante. Al pasarle la hora del evento, cada evento queda en su sitio. |
-| `zona_de(lat, lon)` | Coloca el punto en una celda de la cuadrícula. Devuelve un texto legible (`37.992,-1.131`) y un `zona_id` **numérico**, porque los campos calculados de ThingsBoard solo trabajan con números. |
+| `zona_de(lat, lon)` | Coloca el punto en una celda de la cuadrícula de 0,001° (unos 110 × 90 m) y devuelve el **centro** de la celda como texto (`37.992,-1.131`). ThingsBoard usa ese texto para crear o buscar el asset `Zona 37.992,-1.131` y dibujar la celda en el mapa. |
 
 #### Mensajes
 
@@ -341,8 +343,6 @@ Si el bastón no está conectado, responde `[BLE] El baston no esta conectado`.
 |---|---|
 | `parsear_mensaje(texto)` | Convierte `CH,7,0,3.1,25` en un diccionario con tipo, seq, edad y datos propios. Devuelve `None` si el mensaje no es válido. |
 | `construir_telemetria(evento, ruta, usuario, ahora_ms)` | Crea el paquete `{ts, values}` para ThingsBoard. `ts` es la hora real del evento (ahora menos la edad). Añade usuario, `id_evento`, ubicación y zona. |
-| `ContadorZonas` | Cuenta cuántos **usuarios distintos** han avisado de un problema en cada zona. Guarda `{zona_id: conjunto de usuarios}`. |
-| `ContadorZonas.anotar(telemetria)` | Si es un aviso de vía, añade su usuario al conjunto de su zona y escribe en el evento `avisos_misma_zona` = usuarios distintos de esa zona. Un mismo usuario que avisa varias veces cuenta una sola vez. La alarma «Zona conflictiva» de ThingsBoard salta cuando llega a 3. |
 
 **Datos que se suben a ThingsBoard (`values`)**
 
@@ -352,10 +352,9 @@ Si el bastón no está conectado, responde `[BLE] El baston no esta conectado`.
 | `usuario` | Identificador anónimo |
 | `id_evento` | `usuario-seq-ts`, único para cada evento |
 | `latitude`, `longitude` | Ubicación (la usa el mapa) |
-| `zona`, `zona_id` | Celda de la cuadrícula |
+| `zona` | Celda de la cuadrícula (centro, como texto) |
 | `intensidad_g`, `distancia_cm` | Solo en choques |
 | `resultado` | Solo en caídas: `cancelada` o `aviso_familiar` |
-| `avisos_misma_zona` | Solo en avisos de vía: usuarios distintos que han avisado en la zona |
 
 #### Cola en disco
 
@@ -377,7 +376,7 @@ Usa solo la librería estándar (`urllib`). El token va en la URL.
 | `esperar_rpc(timeout_ms)` | *Long polling*: pregunta «¿hay órdenes?» y el servidor responde cuando hay una o pasan 20 s (código 408 = nada nuevo). Así se reciben órdenes sin abrir puertos en el portátil. |
 | `responder_rpc(id_rpc, resultado)` | Contesta a ThingsBoard que la orden se ha ejecutado. |
 | `leer_token()` | Lee el token de `TB_TOKEN` o de `token.txt`. |
-| `orden_para_rpc(rpc)` | Traduce la orden del dashboard a un mensaje BLE: `buscar_baston` → `PITA,1` o `PITA,0`; `set_umbral` → `UMB,<cm>` (solo de 20 a 200). Devuelve `None` si no la reconoce. |
+| `orden_para_rpc(rpc)` | Traduce un RPC de ThingsBoard a un mensaje BLE: `buscar_baston` → `PITA,1` o `PITA,0`; `set_umbral` → `UMB,<cm>` (solo de 20 a 200). Devuelve `None` si no la reconoce. |
 
 **Atributos que escribe la pasarela en el dispositivo**
 
@@ -393,18 +392,18 @@ Usa solo la librería estándar (`urllib`). El token va en la URL.
 |---|---|
 | `buscar_baston` | Manda `PITA,1` o `PITA,0` al M5 |
 | `set_umbral` | Manda `UMB,<cm>` al M5 y se acuerda del valor |
-| `get_umbral` | Devuelve el último umbral mandado **desde la pasarela** (por teclado o desde el dashboard). Un widget de umbral (rueda) lo pregunta al abrirse. No necesita el M5. Vale 100 hasta que se manda uno, aunque el M5 recuerde otro de antes. |
+| `get_umbral` | Devuelve el último umbral mandado **desde la pasarela** (por teclado, web o RPC). Serviría para un widget de umbral (rueda) que lo preguntara al abrirse. No necesita el M5. Vale 100 hasta que se manda uno, aunque el M5 recuerde otro de antes. |
 
 #### Clase `Pasarela`
 
 | Método | Qué hace |
 |---|---|
-| `__init__` | Guarda el cliente, la ruta, la cola y el contador. Crea un candado (`Lock`) porque los eventos pueden llegar desde varios hilos. También guarda el umbral actual (100 por defecto) y la lista de SMS enviados. |
+| `__init__` | Guarda el cliente, la ruta, la cola y el usuario. Crea un candado (`Lock`) porque los eventos pueden llegar desde varios hilos. También guarda el umbral actual (100 por defecto) y la lista de SMS enviados. |
 | `procesar(texto)` | Procesa un mensaje del M5 con el candado puesto. |
-| `_procesar(texto)` | El centro del programa. Parsea el mensaje, construye la telemetría, pasa el aviso por el contador y aplica las reglas del diseño (ver abajo). |
+| `_procesar(texto)` | El centro del programa. Parsea el mensaje, construye la telemetría y aplica las reglas del diseño (ver abajo). |
 | `avisar_familiar(motivo, valores)` | Simula el SMS: lo imprime como `[SMS -> familiar (...)] Motivo. Ubicacion: lat, lon` y lo anota en `sms_enviados`. |
-| `mandar_orden(orden)` | Único camino de salida hacia el M5 (lo usan el teclado y el dashboard). Escribe la orden por BLE. Si es `UMB`, comprueba que esté entre 20 y 200 (si no, no la envía y avisa) y recuerda el valor para `get_umbral`. Devuelve `True` si la envió. |
-| `atender_rpc(rpc)` | Atiende una orden del dashboard: la traduce, la manda al M5 con `mandar_orden` y responde a ThingsBoard con `ok` o con el error («orden no reconocida», «baston no conectado»). |
+| `mandar_orden(orden)` | Único camino de salida hacia el M5 (lo usan el teclado, la web y los RPC). Escribe la orden por BLE. Si es `UMB`, comprueba que esté entre 20 y 200 (si no, no la envía y avisa) y recuerda el valor para `get_umbral`. Devuelve `True` si la envió. |
+| `atender_rpc(rpc)` | Atiende un RPC de ThingsBoard: la traduce, la manda al M5 con `mandar_orden` y responde a ThingsBoard con `ok` o con el error («orden no reconocida», «baston no conectado»). |
 
 Reglas de `_procesar` según el evento:
 
@@ -412,8 +411,8 @@ Reglas de `_procesar` según el evento:
 |---|---|---|
 | Choque | No | Sí |
 | Caída cancelada | No | Sí (resultado `cancelada`) |
-| Caída sin respuesta | **Sí** | Sí (genera la alarma «Caída sin respuesta») |
-| Aviso de vía | No | Sí (con el contador de zona) |
+| Caída sin respuesta | **Sí** | Sí (cuenta para su zona; no hay alarma de caída en la nube) |
+| Aviso de vía | No | Sí (cuenta para su zona) |
 | Petición de ayuda | **Sí** | **No** (no sube a la nube, como dice el diseño) |
 
 Para subir un evento, primero lo añade a la cola en disco y después intenta vaciarla. Si no hay conexión, se queda guardado.
@@ -444,40 +443,71 @@ La pasarela ejecuta varias tareas a la vez:
 | `[TB] Enviados N evento(s). Pendientes: M` | Subida correcta |
 | `[TB] Sin conexion: evento guardado` | Sin red: queda en la cola |
 | `[TB] Reenviados N evento(s) pendientes` | La cola se ha vaciado sola |
-| `[RPC] método params -> resultado` | Orden recibida del dashboard |
+| `[RPC] método params -> resultado` | Orden recibida de ThingsBoard |
 
 ### 2.7 Qué pasa con cada acción (de punta a punta)
 
 | Acción | Recorrido |
 |---|---|
-| Pulsas **C** en el M5 | M5 → `AV` por BLE → pasarela añade ubicación y cuenta la zona → HTTP → ThingsBoard (mapa y tabla). Con 3 avisos de usuarios distintos en la zona: alarma «Zona conflictiva» y correo al ayuntamiento. |
-| Choque | M5 → `CH` → pasarela → ThingsBoard (mapa y tabla). |
-| Caída sin respuesta | M5 → `CA,F` → pasarela imprime el SMS al familiar y sube el evento → alarma «Caída sin respuesta». |
+| Pulsas **C** en el M5 | M5 → `AV` por BLE → pasarela añade ubicación y zona → HTTP → ThingsBoard → rule chain `Zonas` suma el usuario a su zona. Con 3 usuarios distintos con incidencias en la zona: alarma «Zona conflictiva» y notificación al ayuntamiento con la propuesta. |
+| Choque | M5 → `CH` → pasarela → ThingsBoard (tabla de eventos; cuenta para su zona). |
+| Caída sin respuesta | M5 → `CA,F` → pasarela imprime el SMS al familiar (sin depender de la nube) y sube el evento, que cuenta para su zona. |
 | Pulsas **B** 2 s | M5 → `AY` → pasarela imprime el SMS al familiar. No se sube a ThingsBoard. |
-| Botón «buscar bastón» del dashboard | ThingsBoard crea un RPC → `bucle_rpc` lo recoge → `PITA,1` por BLE → el M5 pita en azul. |
+| «Buscar mi bastón» en la web de la pasarela | La web pide la orden → `mandar_orden('PITA,1')` → BLE → el M5 pita en azul. Un RPC `buscar_baston` de ThingsBoard hace lo mismo pasando por `bucle_rpc`. |
 | Cortas el WiFi | Los eventos se quedan en `cola_eventos.json` y se envían solos en unos 15 s al volver. |
 | Apagas el Bluetooth del portátil | El M5 guarda los eventos (hasta 30) y los envía al reconectarse, con su antigüedad para conservar la hora real. |
+
+### 2.8 La pasarela desde el navegador: `pasarela/pasarela_web.py`
+
+Es la «app del móvil» con interfaz: hace lo mismo que `pasarela.py`, porque reutiliza su clase `Pasarela`, pero se maneja desde **http://127.0.0.1:5000**, accesible solo desde el propio portátil.
+
+| Comando | Qué hace |
+|---|---|
+| `python pasarela_web.py` | M5 por BLE + ThingsBoard |
+| `python pasarela_web.py --sin-tb` | Sin nube |
+| `python pasarela_web.py --sin-ble` | Sin M5: el bastón se simula desde la web |
+| `--puerto N` | Puerto de la web (por defecto 5000) |
+
+Por dentro hay dos hilos:
+- el de `asyncio`, con las mismas tareas que `pasarela.py` (BLE, RPC y reintentos);
+- el de Flask, que atiende la web. Cuando hay que hablar con el bastón, le pasa la orden al hilo de `asyncio` con `run_coroutine_threadsafe`.
+
+| Elemento | Qué hace |
+|---|---|
+| `Consola` | Copia lo que se imprime para enseñar las últimas líneas en la web |
+| `ClienteVigilado` | El cliente de ThingsBoard, que además recuerda si la última conexión funcionó (línea verde o gris de la nube) y permite simular que el móvil se queda sin cobertura |
+| `PasarelaWeb` | La `Pasarela`, guardando los últimos eventos, los SMS y el estado de «buscar mi bastón» para enseñarlos |
+| `crear_app(...)` | Las rutas de la web: `/api/estado`, `/api/umbral`, `/api/buscar`, `/api/simular`, `/api/nube/cobertura` y `/api/nube/reintentar` |
+
+En la web, los avisos de vía muestran «Problema en la vía: cuenta para la zona …»: quien cuenta los usuarios distintos es la nube, no el móvil.
 
 ---
 
 ## 3. Simulador de usuarios: `pasarela/simulador_usuarios.py`
 
-Finge ser otras personas para llenar el mapa y probar la regla de los 3 avisos de usuarios distintos en una zona. Solo usa HTTP. No necesita el M5 ni Bluetooth.
+Finge ser otras personas para llenar el mapa y probar la regla de los 3 usuarios distintos con incidencias en una zona. Solo usa HTTP. No necesita el M5 ni Bluetooth.
+
+El escenario es **fijo**: siempre los mismos usuarios, en las mismas zonas y con los mismos tipos de evento. Así la demo sale igual cada vez. No cuenta nada: quien cuenta es ThingsBoard.
 
 | Comando | Qué hace |
 |---|---|
 | `python simulador_usuarios.py --sin-tb` | Solo imprime los eventos que enviaría, sin enviar nada |
-| `python simulador_usuarios.py` | Envía 12 eventos variados de 5 usuarios anónimos |
-| `python simulador_usuarios.py --zona-conflictiva` | Lo mismo, y además 3 avisos de vía de 3 usuarios distintos en el mismo punto. Es lo que dispara la alarma y el correo |
-| `--pausa N` | Segundos entre envíos (por defecto 1) |
+| `python simulador_usuarios.py` | Escenario base: 5 eventos de 5 usuarios en 3 zonas al principio de la ruta, con 1 o 2 usuarios distintos por zona. Ninguna llega a 3 |
+| `python simulador_usuarios.py --zona-conflictiva [CAUSA]` | Lo mismo y, además, 3 usuarios distintos en la zona conflictiva (la de la Catedral, 37.984,-1.129), lo que dispara la alarma y la notificación. CAUSA es `aviso_via` (por defecto), `choque`, `caida` o `mixta`, y decide qué incidencia domina y, por tanto, la propuesta. Todas usan la misma zona: para cambiar de causa, primero Clear |
+| `--pausa N` | Segundos entre envíos (por defecto 1). Con menos de 0,5 la nube puede perder alguna cuenta (ver la limitación de la rule chain `Zonas`) |
 
-| Función | Qué hace |
+| Elemento | Qué es |
 |---|---|
-| `evento_simulado(...)` | Crea un evento de un usuario, con zona y datos propios del tipo (g y cm en choques; resultado en caídas) |
-| `generar(zona_conflictiva, semilla)` | Genera los 12 eventos aleatorios (semilla fija, así siempre salen los mismos) y, si se pide, los 3 de la zona conflictiva |
-| `main()` | Pasa los eventos por el `ContadorZonas`, los imprime y los envía a ThingsBoard |
+| `zonas_de_la_ruta(ruta)` | Las celdas del recorrido de la pasarela, en orden, con un punto de cada una. El simulador pone sus eventos en esas celdas, así los del M5 real caen en las mismas zonas |
+| `ESCENARIO_BASE` | Incidencias (usuario, evento) de las 3 primeras zonas del recorrido: Plaza Circular (naranja), La Merced (verde) y Plaza de las Flores (naranja). La primera es donde está la pasarela el primer minuto después de arrancar: si el M5 deja un evento ahí, el escenario base la vuelve conflictiva |
+| `MAX_ZONAS` | 4: las celdas de la ruta. El plan gratuito de ThingsBoard permite 5 assets y cada zona es uno |
+| `ZONA_CONFLICTIVA`, `CONFLICTIVAS` | La zona conflictiva (la Catedral, 4.ª del recorrido, la misma para todas las causas) y las incidencias de cada causa. El tercer usuario distinto va el **último**: la alarma salta con él, y para entonces la zona ya tiene todas sus incidencias, así que la propuesta se calcula con ellas |
+| `evento_simulado(...)` | Crea un evento de un usuario, con zona y los datos propios del tipo (g y cm en choques; resultado en caídas) |
+| `generar(causa, semilla, ahora_ms)` | Devuelve los eventos del escenario base y, si se indica causa, los de su zona conflictiva |
+| `usuarios_por_zona(eventos)` | Usuarios distintos por zona en un envío. Solo sirve para el resumen que se imprime al final |
+| `main()` | Imprime los eventos, los envía a ThingsBoard y muestra el resumen por zona |
 
-Los datos simulados se guardan en el mismo dispositivo `Baston-JJ` que el bastón real. Se distinguen por el campo `usuario`.
+Los datos simulados se guardan en el mismo dispositivo `Baston-JJ` que el bastón real. Se distinguen por el campo `usuario`. Como los usuarios son siempre los mismos, repetir el envío no sube la cuenta de usuarios distintos de ninguna zona.
 
 ---
 
@@ -490,6 +520,7 @@ python -m unittest discover -s pruebas -v
 | Archivo | Qué comprueba |
 |---|---|
 | `pruebas/test_baston_logica.py` | El M5 sin hardware (con botones, altavoz y LEDs simulados): pitidos, LEDs, conversión y filtro del sensor, choques, caídas, botones, estados (pregunta → alarma a los 15 s, alarma de 8 s, cancelar con A, apagar con 5 pulsaciones), umbral guardado, cola de eventos del M5 y formato de los mensajes |
-| `pruebas/test_pasarela.py` | La pasarela contra un ThingsBoard falso: envío, cola sin conexión y con tope, RPC, umbral (dashboard y teclado), SMS y contador de zonas por usuarios distintos |
+| `pruebas/test_pasarela.py` | La pasarela contra un ThingsBoard falso: envío, cola sin conexión y con tope, RPC, umbral (RPC y teclado), SMS, zonas (centro de la celda; la pasarela ya no cuenta) y el escenario del simulador (sin zonas rojas en la base, cabe en el límite de assets, el bastón real solo pasa por las zonas del simulador, zonas separadas con cada paseo dentro de su celda, zona naranja al arrancar la pasarela, una sola zona conflictiva, tipo dominante y tercer usuario al final) |
+| `pruebas/test_pasarela_web.py` | La web de la pasarela: estado, umbral, buscar bastón, eventos simulados y cobertura |
 
 Qué no cubren las pruebas automáticas: el ToF, la IMU y el BLE reales, y la pantalla. Eso se comprueba con el M5 en la mano.

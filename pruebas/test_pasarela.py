@@ -94,14 +94,17 @@ class TestUbicacion(unittest.TestCase):
         z2 = p.zona_de(37.99180, -1.13065)     # ~20 m, misma celda
         z3 = p.zona_de(37.98250, -1.12880)     # ~1 km
         self.assertEqual(z1, z2)
-        self.assertNotEqual(z1[1], z3[1])
-        self.assertIsInstance(z1[1], int)
-        self.assertLess(z1[1], 2 ** 53)        # cabe exacto en un double de ThingsBoard
+        self.assertNotEqual(z1, z3)
+
+    def test_zona_es_el_centro_de_la_celda(self):
+        # La rule chain "Zonas" dibuja la celda como centro +- 0.0005 grados
+        self.assertEqual(p.zona_de(37.99195, -1.13080), '37.992,-1.131')
+        self.assertEqual(p.zona_de(37.99151, -1.13049), '37.992,-1.130')
 
     def test_ruta_avanza_y_vuelve(self):
         ruta = p.Ruta(inicio=0, segundos_por_punto=10)
         n = len(ruta.ruta)
-        self.assertGreater(n, 20)              # ~1,1 km en pasos de 25 m
+        self.assertEqual(n, 16)                # 4 sitios x 4 puntos de paseo
         self.assertEqual(ruta.posicion(0), ruta.ruta[0])
         self.assertEqual(ruta.posicion(10), ruta.ruta[1])
         self.assertEqual(ruta.posicion(10 * (n - 1)), ruta.ruta[-1])
@@ -114,8 +117,9 @@ class TestUbicacion(unittest.TestCase):
         self.assertEqual(t['ts'], 70_000)
         v = t['values']
         self.assertEqual(v['evento'], 'aviso_via')
-        for clave in ('latitude', 'longitude', 'zona', 'zona_id', 'usuario', 'id_evento'):
+        for clave in ('latitude', 'longitude', 'zona', 'usuario', 'id_evento'):
             self.assertIn(clave, v)
+        self.assertNotIn('zona_id', v)
 
     def test_choque_lleva_intensidad_y_distancia(self):
         ev = p.parsear_mensaje('CH,1,0,3.0,20')
@@ -123,58 +127,14 @@ class TestUbicacion(unittest.TestCase):
         self.assertEqual(t['values']['distancia_cm'], 20)
         self.assertEqual(t['values']['intensidad_g'], 3.0)
 
-    def test_pasarela_cuenta_los_avisos_de_usuarios_distintos(self):
+    def test_la_pasarela_no_cuenta_por_zona(self):
+        # El conteo de usuarios distintos lo hace ThingsBoard (rule chain "Zonas")
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        contador = p.ContadorZonas()
-        cola = p.Cola(Path(tmp.name) / 'c.json')
-        t = None
-        for usuario in ('u-1', 'u-2', 'u-3'):        # tres personas, cada una con su movil
-            pas = p.Pasarela(None, p.Ruta(inicio=0), cola, contador, usuario=usuario)
-            t = pas.procesar('AV,1,0')
-        self.assertEqual(contador.avisos[t['values']['zona_id']], 3)
-        self.assertEqual(t['values']['avisos_misma_zona'], 3)
-
-    def test_el_mismo_usuario_no_suma_varias_veces(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        pas = p.Pasarela(None, p.Ruta(inicio=0), p.Cola(Path(tmp.name) / 'c.json'),
-                         p.ContadorZonas())
-        t = None
-        for i in range(3):
-            t = pas.procesar('AV,{},0'.format(i))     # siempre el mismo usuario
-        self.assertEqual(t['values']['avisos_misma_zona'], 1)
-        self.assertEqual(pas.contador.avisos[t['values']['zona_id']], 1)
-
-    def test_contador_local(self):
-        c = p.ContadorZonas()
-        ruta = p.Ruta(inicio=0)
-        cuentas = []
-        for i in range(3):
-            t = p.construir_telemetria(p.parsear_mensaje('AV,{},0'.format(i)), ruta,
-                                       usuario='u-{}'.format(i), ahora_ms=0)
-            c.anotar(t)
-            cuentas.append(t['values']['avisos_misma_zona'])
-        self.assertEqual(cuentas, [1, 2, 3])
-
-    def test_contador_ignora_lo_que_no_es_aviso_de_via(self):
-        c = p.ContadorZonas()
-        t = p.construir_telemetria(p.parsear_mensaje('CH,1,0,3.0,20'), p.Ruta(inicio=0),
-                                   ahora_ms=0)
-        c.anotar(t)
+        pas = p.Pasarela(None, p.Ruta(inicio=0), p.Cola(Path(tmp.name) / 'c.json'))
+        t = pas.procesar('AV,1,0')
         self.assertNotIn('avisos_misma_zona', t['values'])
-        self.assertEqual(c.avisos, {})
-
-    def test_contador_separa_las_zonas(self):
-        c = p.ContadorZonas()
-        ruta = p.Ruta(inicio=0, segundos_por_punto=10)
-        lejos = [(0, 'u-1'), (10 * (len(ruta.ruta) - 1), 'u-2')]    # inicio y final de la ruta
-        for instante, usuario in lejos:
-            t = p.construir_telemetria(p.parsear_mensaje('AV,1,0'), ruta, usuario=usuario,
-                                       ahora_ms=instante * 1000)
-            c.anotar(t)
-            self.assertEqual(t['values']['avisos_misma_zona'], 1)
-        self.assertEqual(len(c.avisos), 2)
+        self.assertFalse(hasattr(p, 'ContadorZonas'))
 
 
 class TestCola(unittest.TestCase):
@@ -325,24 +285,93 @@ class TestRpc(BaseConServidor):
 
 
 class TestSimulador(unittest.TestCase):
-    def test_zona_conflictiva_llega_justo_a_tres(self):
-        eventos = sim.generar(zona_conflictiva=True)
-        c = p.ContadorZonas()
-        for e in eventos:
-            c.anotar(e)
-        self.assertEqual(max(c.avisos.values()), 3)
-        conflictiva = [z for z, n in c.avisos.items() if n == 3]
-        self.assertEqual(len(conflictiva), 1)
-        usuarios = {e['values']['usuario'] for e in eventos
-                    if e['values']['evento'] == 'aviso_via'
-                    and e['values']['zona_id'] == conflictiva[0]}
-        self.assertEqual(len(usuarios), 3)
+    def incidencias(self, eventos, zona):
+        tipos = [e['values']['evento'] for e in eventos if e['values']['zona'] == zona]
+        return {t: tipos.count(t) for t in ('choque', 'caida', 'aviso_via')}
 
-    def test_sin_zona_conflictiva_no_llega_a_tres(self):
-        c = p.ContadorZonas()
-        for e in sim.generar(zona_conflictiva=False):
-            c.anotar(e)
-        self.assertLess(max(c.avisos.values(), default=0), 3)
+    def test_escenario_base_sin_zonas_conflictivas(self):
+        zonas = sim.usuarios_por_zona(sim.generar())
+        self.assertEqual(len(zonas), 3)
+        self.assertEqual(max(len(u) for u in zonas.values()), 2)    # hay naranjas, ninguna roja
+
+    def test_cabe_en_el_limite_de_assets(self):
+        # El plan gratuito de ThingsBoard permite 5 assets y cada zona es uno
+        zonas = set()
+        for causa in sim.CONFLICTIVAS:
+            zonas |= set(sim.usuarios_por_zona(sim.generar(causa)))
+        self.assertLessEqual(len(zonas), sim.MAX_ZONAS)
+        self.assertLess(sim.MAX_ZONAS, 5)
+
+    def test_el_baston_real_solo_pasa_por_las_zonas_del_simulador(self):
+        # Asi, por muchas pruebas que se hagan con el M5, no se crean zonas nuevas
+        ruta = p.Ruta(inicio=0)
+        zonas_ruta = {p.zona_de(*punto) for punto in ruta.ruta}
+        zonas_sim = set(sim.usuarios_por_zona(sim.generar('choque')))
+        self.assertEqual(zonas_ruta, zonas_sim)
+        self.assertEqual(len(zonas_ruta), sim.MAX_ZONAS)
+
+    def test_zonas_separadas_y_cada_paseo_en_su_celda(self):
+        zonas = [p.zona_de(la, lo) for _, la, lo in p.SITIOS]
+        self.assertEqual(len(set(zonas)), 4)
+        for nombre, la, lo in p.SITIOS:
+            paseo = {p.zona_de(*pt) for pt in p.recorrido([(nombre, la, lo)])}
+            self.assertEqual(paseo, {p.zona_de(la, lo)}, nombre)
+        # Ninguna pareja de zonas se toca: estan separadas en el mapa
+        for i, (_, la1, lo1) in enumerate(p.SITIOS):
+            for _, la2, lo2 in p.SITIOS[i + 1:]:
+                self.assertTrue(abs(la1 - la2) > 0.0015 or abs(lo1 - lo2) > 0.0015)
+
+    def test_sitio_de(self):
+        self.assertEqual(p.sitio_de(37.9921, -1.1309), 'Plaza Circular')
+        self.assertEqual(p.sitio_de(37.9800, -1.1200), '')
+
+    def test_la_pasarela_arranca_en_una_zona_naranja(self):
+        # El primer minuto la pasarela esta en una zona con 2 usuarios: si se pulsa
+        # C en el M5, el baston real es el tercero
+        ruta = p.Ruta(inicio=0)
+        zonas = sim.usuarios_por_zona(sim.generar())
+        for segundo in (0, 30, 59):
+            zona = p.zona_de(*ruta.posicion(segundo))
+            self.assertEqual(len(zonas.get(zona, ())), 2, segundo)
+
+    def test_escenario_fijo(self):
+        a = sim.generar('choque', ahora_ms=1_000_000_000)
+        b = sim.generar('choque', ahora_ms=1_000_000_000)
+        self.assertEqual(a, b)
+
+    def test_cada_causa_crea_una_sola_zona_conflictiva(self):
+        base = set(sim.usuarios_por_zona(sim.generar()))
+        zonas_conflictivas = set()
+        for causa in sim.CONFLICTIVAS:
+            eventos = sim.generar(causa)
+            rojas = [z for z, u in sim.usuarios_por_zona(eventos).items() if len(u) >= 3]
+            self.assertEqual(len(rojas), 1, causa)
+            self.assertEqual(len(sim.usuarios_por_zona(eventos)[rojas[0]]), 3, causa)
+            zonas_conflictivas.add(rojas[0])
+        self.assertEqual(len(zonas_conflictivas), 1)        # todas las causas, la misma zona
+        self.assertTrue(zonas_conflictivas.isdisjoint(base))
+
+    def test_la_causa_es_el_tipo_dominante(self):
+        # Asi el nodo "Elegir propuesta" de la rule chain Ayuntamiento propone lo esperado
+        for causa in ('choque', 'caida', 'aviso_via'):
+            eventos = sim.generar(causa)
+            zona = eventos[-1]['values']['zona']
+            n = self.incidencias(eventos, zona)
+            self.assertEqual(max(n, key=n.get), causa)
+            self.assertEqual(list(n.values()).count(n[causa]), 1, causa)    # sin empate
+        eventos = sim.generar('mixta')
+        n = self.incidencias(eventos, eventos[-1]['values']['zona'])
+        self.assertEqual(set(n.values()), {1})                              # empate
+
+    def test_el_tercer_usuario_llega_el_ultimo(self):
+        # La alarma salta con el tercer usuario: para entonces la zona ya tiene
+        # todas sus incidencias y la propuesta se calcula con ellas
+        for causa in sim.CONFLICTIVAS:
+            eventos = sim.generar(causa)
+            zona = eventos[-1]['values']['zona']
+            de_la_zona = [e['values']['usuario'] for e in eventos if e['values']['zona'] == zona]
+            self.assertEqual(len(set(de_la_zona[:-1])), 2, causa)
+            self.assertNotIn(de_la_zona[-1], de_la_zona[:-1], causa)
 
 
 if __name__ == '__main__':

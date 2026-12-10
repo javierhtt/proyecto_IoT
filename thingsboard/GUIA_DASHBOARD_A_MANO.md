@@ -1,103 +1,178 @@
-# Guía: montar el dashboard a mano
+# Guía: montar el dashboard `Bastón - Ayuntamiento`
 
-Unos 20-30 minutos. Es lo mismo que en la práctica 3: alias, widgets y botones RPC.
-Los nombres de menú van en español y, entre paréntesis, en inglés por si tenéis ThingsBoard en inglés.
+Unos 30-40 minutos. Lo más rápido es importar `dashboard_baston_ayuntamiento.json` (**Dashboards** → **+** → **Import dashboard**). Esta guía explica cómo se monta a mano y por qué está así.
 
-No hace falta tener la pasarela en marcha para montarlo, porque `Baston-JJ` ya tiene datos. Sí hace falta para **probar** los botones RPC (paso 8).
+Antes hace falta tener configurado lo de [CONFIGURACION_THINGSBOARD.md](CONFIGURACION_THINGSBOARD.md), y que haya zonas creadas. Para crearlas, desde `pasarela`: `python simulador_usuarios.py --zona-conflictiva`.
 
----
+Nombres de menú en inglés, como en la interfaz.
 
-## 1. Crear el dashboard
+```
+┌ Zonas conflictivas activas ┬ Zonas con incidencias ┬ Bastón conectado ┐
+├──────────────── Mapa: zonas (cuadrados de color) + último evento ────────────────┤
+├──────────────────────────────── Leyenda ────────────────────────────────┤
+├────────── Estado de las zonas ──────────┬──────── Avisos al ayuntamiento ────────┤
+├────────────────────────────── Eventos del bastón ──────────────────────────────┤
+```
 
-1. Menú izquierdo → **Paneles** (*Dashboards*) → botón **+** → **Crear nuevo panel** (*Create new dashboard*).
-2. Título: el que queráis, por ejemplo `Bastón - grupo JJ`. Pulsad **Añadir**.
-3. Abridlo y pulsad **Editar** (el lápiz, abajo a la derecha o arriba).
+## 1. Crear el dashboard y los alias
 
-## 2. Crear el alias del bastón
+Un alias le dice a los widgets de qué entidades leer.
 
-Un alias le dice a los widgets de qué dispositivo leer.
+1. **Dashboards** → **+** → **Create new dashboard** → título `Bastón - Ayuntamiento` → **Add**.
+2. Ábrelo → **Edit** (lápiz) → **Entity aliases** (arriba a la derecha).
+3. **Add alias** `Baston`: Filter type **Single entity** → Device → `Baston-JJ`.
+4. **Add alias** `Zonas`: Filter type **Asset type** → Asset types `Zona` → marca **Resolve as multiple entities**.
+   - Sin esa casilla, el alias se queda con **una** zona y los widgets enseñan solo esa.
+   - Con el filtro por tipo entran también las zonas que se creen en el futuro.
+5. **Save** y guarda el dashboard (✓).
 
-1. En modo edición, icono **Alias de entidades** (*Entity aliases*), arriba a la derecha → **Añadir alias**.
-2. Nombre: `Baston`.
-3. Tipo de filtro: **Entidad única** (*Single entity*). Tipo: **Dispositivo**. Dispositivo: `Baston-JJ`.
-4. **Añadir** → **Guardar**.
+## 2. Fila de tarjetas (arriba)
+
+**Zonas conflictivas activas**: **Add widget** → **Count widgets** → **Alarm count**.
+- Datasource: alias `Zonas`.
+- Filtro de estado: solo **Active**. Tipo: `Zona conflictiva`.
+- Título `Zonas conflictivas activas`, icono `warning`, color rojo.
+
+**Zonas con incidencias registradas**: **Count widgets** → **Entity count**.
+- Datasource: alias `Zonas`.
+- Título `Zonas con incidencias registradas`, icono `map`.
+
+**Bastón conectado**: **Cards** → **Markdown/HTML Card**.
+- Datasource: alias `Baston`, clave **atributo** `baston_conectado` (sin cambiarle el label).
+- Activa **Use markdown/HTML value function** y pega:
+
+```js
+var fila = data && data[0] ? data[0] : {};
+var v = fila['baston_conectado'];
+var ok = (v === true || v === 'true');
+var color = ok ? '#43a047' : '#e53935';
+var texto = ok ? 'Sí' : 'No';
+return '<div style="display:flex; align-items:center; height:100%; padding:0 12px; gap:14px;">'
+     + '<div style="width:36px; height:36px; border-radius:6px; background:' + color + '; color:white;'
+     + ' display:flex; align-items:center; justify-content:center; font-size:20px;">&#x2B24;</div>'
+     + '<span style="flex:1; color:#555; font-size:14px;">Bastón conectado</span>'
+     + '<span style="font-size:22px; color:' + color + ';">' + texto + '</span>'
+     + '</div>';
+```
+
+- Oculta el título del widget.
+- Se usa esta tarjeta y no una *Value card* porque esta última no tiene diseño horizontal: en una fila baja solo enseña un `false` diminuto.
+
+Pon las tres en la misma fila, con la misma altura.
 
 ## 3. Mapa
 
-1. **Añadir widget** (*Add widget*) → paquete **Maps** → **Map**.
-2. En **Capas** / **Marcadores** (*Overlays → Markers*), añadid un marcador:
-   - Origen: entidad del alias `Baston`.
-   - Latitud: clave `latitude`. Longitud: clave `longitude`.
-   - Etiqueta (opcional): la clave `evento`, para que salga el tipo de evento sobre el marcador.
-3. Título del widget: `Ubicación del último evento`. **Añadir**.
-4. Hacedlo grande (por ejemplo, media pantalla) arrastrando la esquina.
+**Add widget** → **Maps** → **Map**.
 
-Si el widget **Map** os resulta lioso, **OpenStreet Map** es la versión clásica: allí solo se añade la fuente de datos `Baston` con las claves `latitude` y `longitude`.
+Hay cuatro widgets de mapa. Usamos este porque enseña el **estado actual** de cada entidad:
 
-## 4. Tres tarjetas
+| Widget | Para qué sirve |
+|---|---|
+| *Map* | Lo que usamos: el estado actual de cada entidad |
+| *Route map* | El camino seguido en el tiempo |
+| *Trip map* | El camino seguido, con reproducción animada |
+| *Image map* | Las entidades sobre un plano (una imagen) |
 
-Para cada una: **Añadir widget** → **Cards** → **Value card**. Fuente de datos: alias `Baston`.
+**Map type**: Map. Provider OpenStreet, layer Mapnik (o OpenFreeMap: son los mismos datos).
 
-| Título | Clave | Tipo de clave |
-|---|---|---|
-| `Avisos en la misma zona` | `avisos_misma_zona` | Serie temporal (*Time series*) |
-| `Último evento` | `evento` | Serie temporal |
-| `Bastón conectado` | `baston_conectado` | **Atributo** (*Attribute*). Lo envía la pasarela como atributo, no como telemetría. |
+**Overlays → Polygons** (las zonas) → **Add polygon**:
+- Source **Entity**, alias `Zonas`.
+- Polygon key: `perimetro`, de tipo **Timeseries**. Por defecto pone `perimeter`: hay que cambiarlo.
+- ⚙ de la fila:
+  - **Additional data keys**: `zona`, `usuarios_distintos`, `choques`, `caidas`, `avisos`, `propuesta`.
+  - **Fill → color**, modo **Function**:
+    ```js
+    var n = parseInt(data.usuarios_distintos, 10) || 0;
+    if (n >= 3) { return 'rgba(229, 57, 53, 0.5)'; }   // rojo: conflictiva
+    if (n === 2) { return 'rgba(251, 140, 0, 0.5)'; }  // naranja: a punto
+    if (n === 1) { return 'rgba(67, 160, 71, 0.4)'; }  // verde: un usuario
+    return 'rgba(158, 158, 158, 0.3)';                 // gris: resuelta
+    ```
+  - **Label**: `${usuarios_distintos:0}`. El `:0` quita los decimales.
+  - **Tooltip**: `<b>Zona ${zona}</b><br/>${usuarios_distintos} usuarios distintos<br/>${choques} choques · ${caidas} caídas · ${avisos} avisos<br/><i>${propuesta}</i>`
 
-En la pestaña **Apariencia** podéis quitar las unidades y elegir un icono.
+**Overlays → Markers** (el bastón) → **Add marker**:
+- Source **Entity**, alias `Baston`. Claves `latitude` / `longitude` de tipo **Timeseries**. El widget las trae escritas por defecto, pero pueden venir como atributo, y entonces el marcador no aparece: quítalas y elígelas otra vez bajo *Timeseries*.
+- El marcador enseña el **último evento recibido** por `Baston-JJ`, sea del M5 o del simulador, porque los dos usan el mismo dispositivo.
+- ⚙ de la fila:
+  - **Additional data keys**: `evento`, `usuario`, `zona`.
+  - Marcador **Shape**, color fijo `#1e88e5`.
+  - **Label** `${evento}`.
+  - **Tooltip** `<b>Último evento: ${evento}</b><br/>Usuario: ${usuario}<br/>Zona: ${zona}`.
 
-## 5. Botones RPC
+**Map settings**: zoom `16`, centro `37.988,-1.1305` (en medio de los 4 sitios del recorrido simulado) y, si existe, ajuste automático a los datos desactivado.
 
-**Añadir widget** → **Control widgets** → **RPC Button**. En **Dispositivo destino** (*Target device*) elegid el alias `Baston`.
+Título del widget: `Zonas conflictivas y último evento`. Ocupa todo el ancho y media pantalla de alto.
 
-En los ajustes del botón:
+## 4. Leyenda
 
-| Botón | Texto | Método RPC (*RPC method*) | Parámetros (*RPC params*) |
-|---|---|---|---|
-| Buscar | `BUSCAR BASTON` | `buscar_baston` | `true` |
-| Parar | `PARAR` | `buscar_baston` | `false` |
-| Umbral (opcional) | `Umbral 50 cm` | `set_umbral` | `50` |
+**Cards** → **HTML Card**, sin fuente de datos. En el campo **HTML**:
 
-- Dejad la llamada como **bidireccional** (*two-way*): **no** marquéis «Es comando de un solo sentido» (*Is one way command*).
-- **Tiempo de espera** (*Request timeout*): `10000` ms.
-- Si añadís el umbral, repetid el botón con `100` y `150`.
-- Alternativa a los tres botones: **Control widgets** → **Knob control**, con **método de escritura** (*Set value method*) `set_umbral`, **método de lectura** (*Get value method*) `get_umbral` y rango de 20 a 200. Al abrir el dashboard, la rueda pregunta el valor actual con `get_umbral`. Los nombres de los ajustes pueden variar un poco según la versión.
+```html
+<div style="display:flex; flex-wrap:wrap; align-items:center; gap:18px; font-size:14px; padding:4px 8px;">
+  <b>Usuarios distintos con incidencias en la zona:</b>
+  <span><span style="display:inline-block; width:14px; height:14px; margin-right:6px; vertical-align:middle; border:1px solid #555; background:rgba(158,158,158,0.5);"></span>0 · resuelta</span>
+  <span><span style="display:inline-block; width:14px; height:14px; margin-right:6px; vertical-align:middle; border:1px solid #555; background:rgba(67,160,71,0.6);"></span>1</span>
+  <span><span style="display:inline-block; width:14px; height:14px; margin-right:6px; vertical-align:middle; border:1px solid #555; background:rgba(251,140,0,0.6);"></span>2</span>
+  <span><span style="display:inline-block; width:14px; height:14px; margin-right:6px; vertical-align:middle; border:1px solid #555; background:rgba(229,57,53,0.6);"></span>3 o más · zona conflictiva (aviso al ayuntamiento)</span>
+  <span><span style="display:inline-block; width:14px; height:14px; margin-right:6px; vertical-align:middle; border-radius:50%; background:#1e88e5;"></span>último evento del bastón</span>
+</div>
+```
 
-Estos nombres de método son los que entiende `orden_para_rpc` en `pasarela/pasarela.py`. Si cambiáis uno aquí, hay que cambiarlo también allí.
+Sin título, en una fila baja justo debajo del mapa.
 
-## 6. Tabla de alarmas
+## 5. Tablas
 
-**Añadir widget** → **Alarm widgets** → **Alarms table**. Fuente de alarmas: alias `Baston`. Título: `Alarmas`.
+**Estado de las zonas**: **Tables** → **Entities table**.
+- Datasource: alias `Zonas`.
+- Columnas (*Timeseries*): `zona`, `usuarios_distintos`, `choques`, `caidas`, `avisos`, `propuesta`, con labels legibles (lápiz de cada clave).
+- La propuesta solo aparece mientras la zona tiene la alarma activa.
 
-Saldrán «Zona conflictiva» y «Caida sin respuesta». La regla «Peticion de ayuda» existe en el perfil, pero no salta nunca: la petición de ayuda no sube a ThingsBoard. Desde aquí se reconocen (*acknowledge*) y se borran (*clear*).
+**Avisos al ayuntamiento**: **Alarm widgets** → **Alarms table**.
+- Fuente: alias **`Zonas`**. La alarma la tiene cada zona, no el dispositivo: con el alias `Baston` la tabla saldría vacía.
+- Todos los estados, así se ven también las resueltas. Columnas por defecto: *Originator* es el nombre de la zona.
+- El botón de detalles de cada fila enseña el *Additional info*.
+- Deja activadas las acciones *acknowledge* y *clear*.
 
-## 7. Tabla de eventos
+**Eventos del bastón**: **Tables** → **Timeseries table**.
+- Datasource: alias `Baston`.
+- Claves: `evento`, `usuario`, `zona`, `resultado`, `intensidad_g`, `distancia_cm`.
+- Ventana de tiempo de **7 días** con agregación **None**. Con medias (*Average*), las columnas de texto salen vacías.
+- Las celdas vacías son normales: cada tipo de evento solo manda sus datos.
 
-**Añadir widget** → **Tables** → **Time series table**. Fuente de datos: alias `Baston`.
+La ventana de tiempo del dashboard (el reloj de arriba a la derecha) afecta también a la tabla de alarmas y al contador de alarmas. Déjala en los últimos 7 días.
 
-1. Claves: `evento`, `usuario`, `zona`, `resultado`, `intensidad_g`, `distancia_cm`.
-2. Ventana de tiempo (*Timewindow*): últimos 7 días, en el reloj de arriba a la derecha del dashboard o del propio widget.
-3. Título: `Eventos del bastón`.
+## 6. Probar el ciclo completo
 
-## 8. Guardar y probar
+Desde `pasarela`:
+1. `python simulador_usuarios.py`
+   - Salen 3 zonas (naranja, verde y naranja), ninguna roja.
+   - *Zonas conflictivas activas* = 0.
+2. `python simulador_usuarios.py --zona-conflictiva choque`
+   - La zona de la Catedral (37.984,-1.129) se pone roja.
+   - Llega una notificación a la campanita con la propuesta de mobiliario y vegetación.
+   - El contador sube a 1.
+3. En **Avisos al ayuntamiento**, **Clear** sobre esa alarma:
+   - la zona pasa a gris y sus contadores a 0;
+   - el contador baja a 0.
+4. Repite el paso 2: alarma y notificación nuevas.
 
-1. Colocad los widgets a vuestro gusto y pulsad **Guardar** (el ✓ de abajo).
-2. En una terminal, desde `pasarela`, ejecutad `python pasarela.py` con el M5 encendido.
-3. Comprobad:
-   - Al pulsar C en el M5, sale `aviso_via` en la tabla y el marcador del mapa se mueve.
-   - **BUSCAR BASTON** hace pitar el M5. En la consola sale `[RPC] buscar_baston True -> ...`.
-   - **Bastón conectado** pasa a `true`.
-4. Si un botón RPC da error de tiempo de espera, es que la pasarela no está en marcha o no tiene token.
+Para enseñar otra propuesta: **Clear** y después `--zona-conflictiva caida`, `aviso_via` o `mixta`. Todas usan la misma zona, para no pasar del límite de 5 assets del plan gratuito.
 
-Cuando funcione, avisad y borro el dashboard antiguo «Baston inteligente».
+Si quieres empezar de cero (por ejemplo, antes de grabar): **Entities → Assets**, filtra por el perfil `Zona` y borra todas. La rule chain las vuelve a crear con los eventos nuevos.
+
+Si falta alguna zona aunque sus eventos aparezcan en la tabla del bastón, mira **Usage** (uso del plan): con **Assets 5 / 5** la rule chain no puede crear más zonas.
 
 ---
 
 ## Cómo explicarlo en la defensa
 
-- **Alias**: el dashboard no apunta a un dispositivo fijo, sino a un alias. Se podría cambiar de bastón sin tocar los widgets.
-- **Telemetría frente a atributo**:
-  - Los eventos son telemetría (series temporales con fecha).
-  - `baston_conectado` es un atributo: es un estado y solo importa su valor actual.
-- **RPC**: el botón envía `buscar_baston` al dispositivo. La pasarela lo recibe por HTTP, lo traduce a `PITA,1` y lo manda al M5 por BLE. Después responde a ThingsBoard si ha funcionado.
-- **Contador de avisos**: lo calcula la pasarela guardando, por zona, los usuarios distintos que han avisado (`ContadorZonas`). ThingsBoard solo compara `avisos_misma_zona ≥ 3` para lanzar la alarma, y la alarma dispara el correo al ayuntamiento.
+- **Alias**: el dashboard no apunta a entidades fijas, sino a alias. El alias `Zonas` es un filtro por tipo, así que las zonas nuevas aparecen solas.
+- **Assets y dispositivos**:
+  - El bastón es un **dispositivo**: manda datos.
+  - Cada zona es un **asset**: un objeto lógico que no manda nada. Lo crea y actualiza la rule chain a partir de los eventos.
+- **Telemetría y atributos**:
+  - Los eventos son **telemetría**: una serie con fecha. Por eso la tabla de eventos tiene historial.
+  - `baston_conectado` es un **atributo**: un estado del que solo importa el valor actual.
+- **Quién cuenta**: la nube, en la rule chain `Zonas`. Así se juntan los eventos de todos los usuarios, que es lo que permite decir «3 personas distintas han tenido problemas aquí».
+- **Por qué no hay botones RPC**: el dashboard es del ayuntamiento. «Buscar mi bastón» y el umbral son del usuario, y están en su app (la web de la pasarela).

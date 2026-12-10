@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pasarela del bastón</title>
+<style>
+  :root {
+    --fondo: #f4f5f7; --tarjeta: #ffffff; --texto: #1d2330; --suave: #667085; --borde: #e3e6ec;
+    --ok: #1f9d55; --ok-suave: #e3f5ea; --off: #a3a9b5; --aviso: #b26b00; --aviso-suave: #fdf1dc;
+    --error: #c2362b; --error-suave: #fbe7e5; --info: #2563c9; --info-suave: #e4edfb;
+    --consola: #11151c; --consola-texto: #d6dbe4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fondo: #12151b; --tarjeta: #1b1f27; --texto: #e6e9ef; --suave: #9aa3b2; --borde: #2c323d;
+      --ok: #3ec27a; --ok-suave: #173826; --off: #5d6472; --aviso: #f0a940; --aviso-suave: #3a2c14;
+      --error: #f06b60; --error-suave: #3d1d1a; --info: #6aa0f5; --info-suave: #1a2a45;
+      --consola: #0b0d11;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fondo); color: var(--texto);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 18px 24px 6px; max-width: 1180px; margin: 0 auto;
+           display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  .sub { color: var(--suave); font-size: 13px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 10px 24px 40px;
+         display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); }
+  .tarjeta { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 12px; padding: 16px 18px; }
+  .ancha { grid-column: 1 / -1; }
+  .doble { grid-column: span 2; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 10px 16px 40px; }
+                              .doble { grid-column: auto; } header { padding: 16px 16px 4px; } }
+
+  /* Esquema */
+  #esquema svg { width: 100%; height: auto; display: block; }
+  .nodo-fondo { fill: var(--tarjeta); stroke-width: 3; transition: stroke .3s; }
+  .nodo-fondo.on { stroke: var(--ok); } .nodo-fondo.off { stroke: var(--off); }
+  .icono { fill: none; stroke: var(--texto); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+  .enlace { stroke-width: 6; stroke-linecap: round; transition: stroke .3s; }
+  .enlace.on { stroke: var(--ok); } .enlace.off { stroke: var(--off); }
+  .enlace.desactivado { stroke: var(--off); stroke-dasharray: 2 12; }
+  .flujo { stroke: var(--tarjeta); stroke-width: 2.5; stroke-dasharray: 3 17; stroke-linecap: round; opacity: 0;
+           animation: flujo 1.1s linear infinite; }
+  .flujo.on { opacity: .9; }
+  .flujo.inverso { animation-direction: reverse; }
+  @keyframes flujo { to { stroke-dashoffset: -40; } }
+  .etiqueta { fill: var(--suave); font-size: 15px; text-anchor: middle; }
+  .nombre { fill: var(--texto); font-size: 18px; font-weight: 600; text-anchor: middle; }
+  .estado-txt { font-size: 14px; text-anchor: middle; }
+  .estado-txt.on { fill: var(--ok); } .estado-txt.off { fill: var(--suave); } .estado-txt.mal { fill: var(--error); }
+  #aviso-caida { display: none; background: var(--error-suave); color: var(--error);
+                 border-radius: 8px; padding: 8px 12px; margin-top: 8px; font-size: 14px; }
+
+  /* Controles */
+  label { display: block; font-size: 13px; color: var(--suave); margin-bottom: 4px; }
+  .fila { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .bloque { padding: 12px 0; border-top: 1px solid var(--borde); }
+  .bloque:first-of-type { border-top: 0; padding-top: 0; }
+  button { font: inherit; font-size: 14px; border: 1px solid var(--borde); background: var(--fondo); color: var(--texto);
+           border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--suave); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primario { background: var(--info); border-color: var(--info); color: #fff; }
+  button.peligro { background: var(--error-suave); border-color: var(--error); color: var(--error); }
+  input[type=range] { flex: 1; min-width: 140px; accent-color: var(--info); }
+  input[type=number] { font: inherit; width: 74px; padding: 6px 8px; border-radius: 8px;
+                       border: 1px solid var(--borde); background: var(--fondo); color: var(--texto); }
+  .valor { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 64px; }
+  .nota { color: var(--suave); font-size: 13px; margin: 6px 0 0; }
+  .rejilla-botones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .dato { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 14px; }
+  .dato span:first-child { color: var(--suave); }
+  .dato span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .interruptor { display: flex; align-items: center; gap: 10px; cursor: pointer; color: var(--texto); font-size: 14px; margin: 0; }
+  .interruptor input { width: 18px; height: 18px; accent-color: var(--ok); }
+
+  /* Tablas y listas */
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--suave); font-weight: 500; font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--borde); }
+  td { padding: 7px 8px; border-bottom: 1px solid var(--borde); vertical-align: top; }
+  .tabla-scroll { max-height: 320px; overflow: auto; }
+  .chip { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .chip.enviado { background: var(--ok-suave); color: var(--ok); }
+  .chip.en_cola { background: var(--aviso-suave); color: var(--aviso); }
+  .chip.solo_sms { background: var(--info-suave); color: var(--info); }
+  .chip.local { background: var(--fondo); color: var(--suave); }
+  .vacio { color: var(--suave); font-size: 14px; }
+  .sms { padding: 8px 0; border-bottom: 1px solid var(--borde); font-size: 14px; }
+  .sms:last-child { border-bottom: 0; }
+  .sms small { color: var(--suave); display: block; }
+  #consola { background: var(--consola); color: var(--consola-texto); border-radius: 8px; padding: 10px 12px; margin: 0;
+             height: 260px; overflow: auto; font: 12.5px/1.5 ui-monospace, "SFMono-Regular", Menlo, monospace; white-space: pre-wrap; }
+
+  #caida-servidor { display: none; position: sticky; top: 0; z-index: 5; background: var(--error); color: #fff;
+                    text-align: center; padding: 8px; font-size: 14px; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px); opacity: 0;
+           background: var(--texto); color: var(--tarjeta); padding: 9px 16px; border-radius: 8px; font-size: 14px;
+           transition: all .25s; pointer-events: none; max-width: calc(100% - 32px); }
+  #toast.visible { opacity: 1; transform: translateX(-50%); }
+  #toast.mal { background: var(--error); color: #fff; }
+</style>
+</head>
+<body>
+<div id="caida-servidor">No hay conexión con la pasarela: ¿está en marcha <code>pasarela_web.py</code>?</div>
+
+<header>
+  <h1>Bastón inteligente · App del móvil</h1>
+  <span class="sub">Pasarela en este portátil · solo localhost</span>
+</header>
+
+<main>
+  <!-- Esquema de conexiones -->
+  <section class="tarjeta ancha" id="esquema">
+    <svg viewBox="0 0 960 250" role="img" aria-label="Estado de las conexiones del bastón, el móvil y la nube">
+      <!-- Enlaces -->
+      <line id="enlace-ble" class="enlace off" x1="215" y1="100" x2="415" y2="100"/>
+      <line id="flujo-ble" class="flujo" x1="215" y1="100" x2="415" y2="100"/>
+      <text id="etq-ble" class="etiqueta" x="315" y="82">BLE</text>
+
+      <line id="enlace-nube" class="enlace off" x1="545" y1="100" x2="745" y2="100"/>
+      <line id="flujo-nube" class="flujo" x1="545" y1="100" x2="745" y2="100"/>
+      <text id="etq-nube" class="etiqueta" x="645" y="82">HTTP · RPC</text>
+
+      <!-- Bastón (M5) -->
+      <g transform="translate(150 100)">
+        <circle id="nodo-baston" class="nodo-fondo off" r="62"/>
+        <g class="icono">
+          <rect x="-20" y="-34" width="40" height="40" rx="6"/>
+          <rect x="-13" y="-27" width="26" height="16" rx="2"/>
+          <circle cx="-9" cy="-3" r="1.5"/><circle cx="0" cy="-3" r="1.5"/><circle cx="9" cy="-3" r="1.5"/>
+          <line x1="0" y1="6" x2="0" y2="40"/>
+        </g>
+      </g>
+      <text class="nombre" x="150" y="195">Bastón (M5)</text>
+      <text id="txt-baston" class="estado-txt off" x="150" y="220">…</text>
+
+      <!-- Móvil (portátil) -->
+      <g transform="translate(480 100)">
+        <circle id="nodo-movil" class="nodo-fondo on" r="62"/>
+        <g class="icono">
+          <rect x="-17" y="-32" width="34" height="62" rx="7"/>
+          <line x1="-5" y1="-25" x2="5" y2="-25"/>
+          <circle cx="0" cy="22" r="2"/>
+        </g>
+      </g>
+      <text class="nombre" x="480" y="195">Móvil (portátil)</text>
+      <text id="txt-movil" class="estado-txt on" x="480" y="220">Pasarela en marcha</text>
+
+      <!-- Nube (ThingsBoard) -->
+      <g transform="translate(810 100)">
+        <circle id="nodo-nube" class="nodo-fondo off" r="62"/>
+        <path class="icono" d="M -24 16 H 24 A 14 14 0 0 0 24 -12 A 20 20 0 0 0 -14 -14 A 15 15 0 0 0 -24 16 Z"/>
+      </g>
+      <text class="nombre" x="810" y="195">Nube (ThingsBoard)</text>
+      <text id="txt-nube" class="estado-txt off" x="810" y="220">…</text>
+    </svg>
+    <p class="nota" id="detalle-conexiones"></p>
+  </section>
+
+  <!-- Bastón -->
+  <section class="tarjeta">
+    <h2>Bastón</h2>
+    <div class="bloque">
+      <label for="umbral">Umbral de aviso de proximidad</label>
+      <div class="fila">
+        <input type="range" id="umbral" min="20" max="200" step="5" value="100">
+        <span class="valor" id="umbral-valor">100 cm</span>
+      </div>
+      <div class="fila" style="margin-top:8px">
+        <button class="primario" id="btn-umbral">Enviar al bastón</button>
+      </div>
+      <p class="nota">Pita si hay un obstáculo a menos de esta distancia. El M5 lo recuerda aunque se apague.
+        Último enviado: <b id="umbral-actual">100 cm</b>.</p>
+    </div>
+    <div class="bloque">
+      <label>Buscar mi bastón</label>
+      <div class="fila">
+        <button id="btn-buscar">Hacer pitar el bastón</button>
+        <span class="sub" id="busqueda-estado"></span>
+      </div>
+      <p class="nota">Pita y parpadea en azul durante 60 s para encontrarlo por el sonido.</p>
+    </div>
+    <p class="nota" id="nota-baston"></p>
+  </section>
+
+  <!-- Simular bastón -->
+  <section class="tarjeta">
+    <h2>Simular un evento del bastón</h2>
+    <div class="bloque">
+      <label>Choque</label>
+      <div class="fila">
+        <input type="number" id="sim-g" value="3.2" min="0" max="16" step="0.1" aria-label="Intensidad en g"> g
+        <input type="number" id="sim-cm" value="25" min="0" max="200" step="1" aria-label="Distancia en cm"> cm
+        <button data-simular="choque">Choque</button>
+      </div>
+    </div>
+    <div class="bloque">
+      <div class="rejilla-botones">
+        <button data-simular="caida_cancelada">Caída cancelada</button>
+        <button data-simular="caida_sin_respuesta" class="peligro">Caída sin respuesta</button>
+        <button data-simular="aviso_via">Aviso de vía</button>
+        <button data-simular="ayuda">Pedir ayuda</button>
+      </div>
+      <p class="nota">Mandan el mismo mensaje que mandaría el M5 por BLE (<code id="ultimo-simulado">CH,1,0,3.2,25</code>), y la pasarela lo trata igual.</p>
+    </div>
+  </section>
+
+  <!-- Móvil y nube -->
+  <section class="tarjeta">
+    <h2>Móvil y nube</h2>
+    <div class="bloque">
+      <div class="dato"><span>Usuario anónimo</span><span id="usuario">—</span></div>
+      <div class="dato"><span>Ubicación simulada</span><span id="ubicacion">—</span></div>
+      <div class="dato"><span>Zona</span><span id="zona">—</span></div>
+    </div>
+    <div class="bloque">
+      <div class="dato"><span>Eventos pendientes de subir</span><span id="pendientes">—</span></div>
+      <div class="dato"><span>Último contacto con la nube</span><span id="ultimo-contacto">—</span></div>
+      <div class="fila" style="margin-top:10px; justify-content: space-between">
+        <label class="interruptor"><input type="checkbox" id="cobertura" checked> Cobertura del móvil</label>
+        <button id="btn-reintentar">Reintentar ahora</button>
+      </div>
+      <p class="nota">Quitar la cobertura simula que el móvil se queda sin red: los eventos se guardan en la cola y se suben al volver.</p>
+    </div>
+  </section>
+
+  <!-- Eventos -->
+  <section class="tarjeta doble">
+    <h2>Últimos eventos</h2>
+    <div class="tabla-scroll">
+      <table>
+        <thead><tr><th>Hora</th><th>Evento</th><th>Detalle</th><th>Zona</th><th>Destino</th></tr></thead>
+        <tbody id="eventos"></tbody>
+      </table>
+    </div>
+    <p class="vacio" id="eventos-vacio">Todavía no ha llegado ningún evento.</p>
+  </section>
+
+  <!-- SMS -->
+  <section class="tarjeta">
+    <h2>SMS al familiar</h2>
+    <div id="sms"></div>
+    <p class="vacio" id="sms-vacio">Ningún aviso enviado.</p>
+  </section>
+
+  <!-- Consola -->
+  <section class="tarjeta ancha">
+    <h2>Consola de la pasarela</h2>
+    <pre id="consola"></pre>
+  </section>
+</main>
+
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const NOMBRES = { choque: 'Choque', caida: 'Caída', aviso_via: 'Aviso de vía', ayuda: 'Petición de ayuda' };
+const DESTINOS = { enviado: 'En la nube', en_cola: 'En cola', solo_sms: 'Solo SMS', local: 'Local' };
+const TXT_BASTON = { conectado: 'Conectado', buscando: 'Buscando…', error: 'Error de Bluetooth', simulado: 'Simulado' };
+const TXT_NUBE = { conectado: 'Conectada', desconocido: 'Comprobando…', sin_conexion: 'Sin conexión',
+                   sin_cobertura: 'Sin cobertura', error_token: 'Token rechazado',
+                   error_servidor: 'Error del servidor', desactivada: 'Desactivada' };
+let umbralTocado = false;
+let ultimo = null;
+
+function toast(texto, mal = false) {
+  const t = $('toast');
+  t.textContent = texto;
+  t.className = 'visible' + (mal ? ' mal' : '');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.className = '', 2600);
+}
+
+async function api(ruta, datos = {}) {
+  try {
+    const r = await fetch(ruta, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify(datos) });
+    const j = await r.json();
+    if (!j.ok) toast(j.error || 'Error', true);
+    refrescar();
+    return j;
+  } catch (e) {
+    toast('No hay conexión con la pasarela', true);
+    return { ok: false };
+  }
+}
+
+function clase(el, base, estado) { el.setAttribute('class', base + ' ' + estado); }
+
+function pintarEsquema(d) {
+  const b = d.baston.estado, n = d.nube.estado;
+  const bOn = b === 'conectado' || b === 'simulado';
+  const nOn = n === 'conectado';
+
+  clase($('nodo-baston'), 'nodo-fondo', bOn ? 'on' : 'off');
+  clase($('enlace-ble'), 'enlace', b === 'simulado' ? 'desactivado' : (bOn ? 'on' : 'off'));
+  clase($('flujo-ble'), 'flujo inverso', b === 'conectado' ? 'on' : '');
+  clase($('txt-baston'), 'estado-txt', bOn ? 'on' : (b === 'error' ? 'mal' : 'off'));
+  $('txt-baston').textContent = TXT_BASTON[b] || b;
+  $('etq-ble').textContent = b === 'simulado' ? 'BLE (simulado)' : 'BLE';
+
+  clase($('nodo-nube'), 'nodo-fondo', nOn ? 'on' : 'off');
+  clase($('enlace-nube'), 'enlace', n === 'desactivada' ? 'desactivado' : (nOn ? 'on' : 'off'));
+  clase($('flujo-nube'), 'flujo', nOn ? 'on' : '');
+  const nMal = n === 'error_token' || n === 'error_servidor';
+  clase($('txt-nube'), 'estado-txt', nOn ? 'on' : (nMal ? 'mal' : 'off'));
+  $('txt-nube').textContent = TXT_NUBE[n] || n;
+
+  clase($('nodo-movil'), 'nodo-fondo', 'on');
+  clase($('txt-movil'), 'estado-txt', 'on');
+  $('txt-movil').textContent = 'Pasarela en marcha';
+  $('detalle-conexiones').textContent = d.baston.detalle + ' · ' + d.nube.detalle;
+}
+
+function pintarControles(d) {
+  const puede = d.baston.estado === 'conectado' || d.baston.estado === 'simulado';
+  $('btn-umbral').disabled = !puede;
+  $('btn-buscar').disabled = !puede;
+  $('nota-baston').textContent = puede ? '' : 'Conecta el bastón para mandarle órdenes.';
+
+  $('umbral-actual').textContent = d.umbral.cm + ' cm';
+  if (!umbralTocado) { $('umbral').value = d.umbral.cm; $('umbral-valor').textContent = d.umbral.cm + ' cm'; }
+
+  const resta = d.busqueda_restante_s;
+  $('btn-buscar').textContent = resta > 0 ? 'Parar' : 'Hacer pitar el bastón';
+  $('btn-buscar').dataset.activo = resta > 0 ? '1' : '';
+  $('busqueda-estado').textContent = resta > 0 ? 'Pitando · quedan ' + resta + ' s' : '';
+
+  const m = d.movil;
+  $('usuario').textContent = m.usuario;
+  $('ubicacion').textContent = m.latitude.toFixed(5) + ', ' + m.longitude.toFixed(5);
+  $('zona').textContent = m.sitio ? m.zona + ' (' + m.sitio + ')' : m.zona;
+  $('pendientes').textContent = m.pendientes + ' / ' + m.max_cola;
+  $('ultimo-contacto').textContent = d.nube.ultimo_contacto || '—';
+
+  const sinNube = d.nube.estado === 'desactivada';
+  $('cobertura').disabled = sinNube;
+  $('cobertura').checked = !d.nube.sin_cobertura;
+  $('btn-reintentar').disabled = sinNube || m.pendientes === 0;
+}
+
+function detalleEvento(v) {
+  if (v.evento === 'choque') return v.intensidad_g + ' g · obstáculo a ' + v.distancia_cm + ' cm';
+  if (v.evento === 'caida') return v.resultado === 'cancelada' ? 'Cancelada por el usuario' : 'Sin respuesta → aviso al familiar';
+  if (v.evento === 'aviso_via') return 'Problema en la vía: cuenta para la zona ' + v.zona;
+  if (v.evento === 'ayuda') return 'Aviso al familiar con la ubicación';
+  return '';
+}
+
+function celda(fila, texto) { const td = document.createElement('td'); td.textContent = texto; fila.appendChild(td); return td; }
+
+function pintarEventos(d) {
+  const cuerpo = $('eventos');
+  cuerpo.replaceChildren();
+  for (const e of d.eventos) {
+    const tr = document.createElement('tr');
+    celda(tr, e.hora);
+    celda(tr, NOMBRES[e.valores.evento] || e.valores.evento);
+    celda(tr, detalleEvento(e.valores));
+    celda(tr, e.valores.zona);
+    const chip = document.createElement('span');
+    chip.className = 'chip ' + e.destino;
+    chip.textContent = DESTINOS[e.destino] || e.destino;
+    celda(tr, '').appendChild(chip);
+    cuerpo.appendChild(tr);
+  }
+  $('eventos-vacio').style.display = d.eventos.length ? 'none' : 'block';
+
+  const sms = $('sms');
+  sms.replaceChildren();
+  for (const s of d.sms) {
+    const div = document.createElement('div');
+    div.className = 'sms';
+    div.textContent = s.texto;
+    const small = document.createElement('small');
+    small.textContent = s.hora + ' · a ' + s.destino;
+    div.prepend(small);
+    sms.appendChild(div);
+  }
+  $('sms-vacio').style.display = d.sms.length ? 'none' : 'block';
+}
+
+function pintarConsola(d) {
+  const c = $('consola');
+  const abajo = c.scrollHeight - c.scrollTop - c.clientHeight < 30;
+  const texto = d.consola.join('\n');
+  if (c.textContent !== texto) {
+    c.textContent = texto;
+    if (abajo) c.scrollTop = c.scrollHeight;
+  }
+}
+
+async function refrescar() {
+  try {
+    const r = await fetch('/api/estado');
+    const d = await r.json();
+    ultimo = d;
+    $('caida-servidor').style.display = 'none';
+    pintarEsquema(d); pintarControles(d); pintarEventos(d); pintarConsola(d);
+  } catch (e) {
+    $('caida-servidor').style.display = 'block';
+    for (const id of ['enlace-ble', 'enlace-nube']) clase($(id), 'enlace', 'off');
+    for (const id of ['flujo-ble', 'flujo-nube']) clase($(id), 'flujo', '');
+    for (const id of ['nodo-baston', 'nodo-movil', 'nodo-nube']) clase($(id), 'nodo-fondo', 'off');
+    clase($('txt-movil'), 'estado-txt', 'mal');
+    $('txt-movil').textContent = 'Pasarela parada';
+  }
+}
+
+// Controles
+$('umbral').addEventListener('input', e => { umbralTocado = true; $('umbral-valor').textContent = e.target.value + ' cm'; });
+$('btn-umbral').addEventListener('click', async () => {
+  const j = await api('/api/umbral', { cm: Number($('umbral').value) });
+  if (j.ok) { umbralTocado = false; toast('Umbral enviado: ' + $('umbral').value + ' cm'); }
+});
+$('btn-buscar').addEventListener('click', async () => {
+  const activar = !$('btn-buscar').dataset.activo;
+  const j = await api('/api/buscar', { activar });
+  if (j.ok) toast(activar ? 'El bastón está pitando' : 'Búsqueda parada');
+});
+document.querySelectorAll('[data-simular]').forEach(btn => btn.addEventListener('click', async () => {
+  const j = await api('/api/simular', { tipo: btn.dataset.simular, g: Number($('sim-g').value), cm: Number($('sim-cm').value) });
+  if (j.ok) { $('ultimo-simulado').textContent = j.mensaje; toast('Bastón simulado → ' + j.mensaje); }
+}));
+$('cobertura').addEventListener('change', async e => {
+  const j = await api('/api/nube/cobertura', { hay_cobertura: e.target.checked });
+  if (j.ok) toast(e.target.checked ? 'Cobertura recuperada' : 'Móvil sin cobertura (simulado)');
+});
+$('btn-reintentar').addEventListener('click', () => api('/api/nube/reintentar'));
+
+refrescar();
+setInterval(refrescar, 1000);
+</script>
+</body>
+</html>
