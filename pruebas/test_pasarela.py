@@ -148,6 +148,19 @@ class TestCola(unittest.TestCase):
         self.assertEqual([e['ts'] for e in p.Cola(cola.archivo).items], [2, 3, 4])
 
 
+    def test_guardado_atomico_y_recarga(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        archivo = Path(tmp.name) / 'c.json'
+        cola = p.Cola(archivo)
+        cola.anadir({'ts': 1, 'values': {'a': 1}})
+        cola.anadir({'ts': 2, 'values': {'a': 2}})
+        self.assertEqual([e['ts'] for e in p.Cola(archivo).items], [1, 2])
+        self.assertEqual([f.name for f in Path(tmp.name).iterdir()], ['c.json'])  # sin temporales
+        cola.vaciar(lambda t: True)
+        self.assertEqual(p.Cola(archivo).items, [])
+
+
 class TestOrdenes(unittest.TestCase):
     def test_rpc_a_orden_ble(self):
         self.assertEqual(p.orden_para_rpc({'method': 'buscar_baston', 'params': True}), 'PITA,1')
@@ -282,6 +295,19 @@ class TestRpc(BaseConServidor):
         resultado = asyncio.run(pas.atender_rpc({'id': 1, 'method': 'buscar_baston'}))
         self.assertFalse(resultado['ok'])
         self.assertEqual(ThingsBoardFalso.recibidos[-1][1]['error'], 'baston no conectado')
+
+    def test_rpc_con_ble_que_falla_responde_ok_false(self):
+        async def escribir(orden):
+            raise OSError('BLE caido')
+
+        pas = p.Pasarela(self.tb, self.ruta, self.cola)
+        pas.escribir_ble = escribir
+        resultado = asyncio.run(pas.atender_rpc({'id': 9, 'method': 'buscar_baston'}))
+        self.assertFalse(resultado['ok'])
+        self.assertIn('BLE caido', resultado['error'])
+        ruta, cuerpo = ThingsBoardFalso.recibidos[-1]
+        self.assertEqual(ruta, '/api/v1/TOKEN_PRUEBA/rpc/9')
+        self.assertFalse(cuerpo['ok'])
 
 
 class TestSimulador(unittest.TestCase):

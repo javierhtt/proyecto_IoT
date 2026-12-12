@@ -196,7 +196,10 @@ class Cola:
                 self.items = []
 
     def _guardar(self):
-        self.archivo.write_text(json.dumps(self.items), encoding='utf-8')
+        # Escritura atomica: archivo temporal en la misma carpeta y os.replace
+        temporal = self.archivo.with_name(self.archivo.name + '.tmp')
+        temporal.write_text(json.dumps(self.items), encoding='utf-8')
+        os.replace(temporal, self.archivo)
 
     def anadir(self, telemetria):
         self.items.append(telemetria)
@@ -383,8 +386,15 @@ class Pasarela:
         elif self.escribir_ble is None:
             resultado = {'ok': False, 'error': 'baston no conectado'}
         else:
-            await self.mandar_orden(orden)
-            resultado = {'ok': True, 'orden': orden}
+            try:
+                enviada = await self.mandar_orden(orden)
+            except Exception as e:
+                resultado = {'ok': False, 'error': 'no se pudo enviar: {}'.format(e)}
+            else:
+                if enviada:
+                    resultado = {'ok': True, 'orden': orden}
+                else:
+                    resultado = {'ok': False, 'error': 'orden no enviada'}
         print('[RPC]', rpc.get('method'), rpc.get('params'), '->', resultado)
         await asyncio.to_thread(self.tb.responder_rpc, rpc['id'], resultado)
         return resultado
@@ -394,19 +404,22 @@ async def bucle_rpc(pasarela):
     while True:
         try:
             rpc = await asyncio.to_thread(pasarela.tb.esperar_rpc)
+            if rpc:
+                await pasarela.atender_rpc(rpc)
         except Exception as e:
             print('[RPC] Error, reintento en 5 s:', e)
             await asyncio.sleep(5)
-            continue
-        if rpc:
-            await pasarela.atender_rpc(rpc)
 
 
 async def bucle_reintentos(pasarela):
     while True:
         await asyncio.sleep(PERIODO_REINTENTO_S)
         if pasarela.cola.items:
-            n = await asyncio.to_thread(pasarela.cola.vaciar, pasarela.tb.enviar_telemetria)
+            def vaciar_con_candado():
+                with pasarela.candado:
+                    return pasarela.cola.vaciar(pasarela.tb.enviar_telemetria)
+
+            n = await asyncio.to_thread(vaciar_con_candado)
             if n:
                 print('[TB] Reenviados {} evento(s) pendientes'.format(n))
 
@@ -476,7 +489,11 @@ async def bucle_ordenes_teclado(pasarela):
         if pasarela.escribir_ble is None:
             print('[BLE] El baston no esta conectado')
         else:
-            await pasarela.mandar_orden(orden)
+            try:
+                if not await pasarela.mandar_orden(orden):
+                    print('[BLE] Orden no enviada:', orden)
+            except Exception as e:
+                print('[BLE] No se pudo enviar la orden:', e)
 
 
 async def principal(args):

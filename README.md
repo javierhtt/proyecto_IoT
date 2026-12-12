@@ -68,12 +68,27 @@ source .venv/bin/activate                      # en cada terminal nueva; aparece
 pip install -r pasarela/requirements.txt       # una sola vez
 ```
 
-En Windows, la activación es `.\.venv\Scripts\Activate.ps1`. Para salir del entorno: `deactivate`.
+**Portátil (Windows, PowerShell):** Python 3.10 o superior y Bluetooth activado. Desde la carpeta del proyecto:
+
+```powershell
+py -m venv .venv                               # una sola vez (o: python -m venv .venv)
+.\.venv\Scripts\Activate.ps1                   # en cada terminal nueva; aparece (.venv) en el prompt
+pip install -r pasarela\requirements.txt       # una sola vez
+```
+
+Si la activación da un error de política de ejecución, ejecutad antes `Set-ExecutionPolicy -Scope Process Bypass`. Para salir del entorno: `deactivate`.
 
 **Token de ThingsBoard.** La pasarela lo lee de `pasarela/token.txt` o de la variable de entorno `TB_TOKEN`. Es obligatorio salvo con `--sin-tb`. No va en el repositorio ni en capturas.
 
 ```bash
 printf '%s' "EL_TOKEN" > pasarela/token.txt    # una línea, sin salto de línea
+```
+
+En Windows PowerShell, sin espacios ni salto de línea, o con la variable de entorno solo para esa terminal:
+
+```powershell
+Set-Content -NoNewline -Path pasarela\token.txt -Value "EL_TOKEN"
+$env:TB_TOKEN = "EL_TOKEN"
 ```
 
 La variable `TB_HOST` cambia el servidor (por defecto `https://eu.thingsboard.cloud`).
@@ -87,6 +102,8 @@ bluetoothctl list                 # debe aparecer un adaptador
 ```
 
 `bleak` usa BlueZ por D-Bus y normalmente no necesita `sudo`. Si da error de permisos, ejecutadlo desde una sesión de escritorio normal, no por SSH. Sin adaptador Bluetooth, `--sin-ble` y el simulador funcionan igual.
+
+**Bluetooth en Windows.** `bleak` no necesita BlueZ ni `sudo`: usa el Bluetooth de Windows, que debe estar activado. Para arrancar la pasarela: `cd pasarela` y `python pasarela_web.py` (o `python pasarela.py`, como en el apartado 3).
 
 ---
 
