@@ -709,23 +709,3 @@ python -m unittest discover -s pruebas -v
 No cubren el ToF, la IMU, el BLE reales ni la pantalla: eso se comprueba con el M5 en la mano.
 
 ---
-
-## 11. Guion sugerido para el vídeo
-
-Antes de grabar, borrad los assets de zona en ThingsBoard (**Entities → Assets**, perfil `Zona`) para empezar de cero.
-
-1. Arquitectura y reparto del diseño frente al prototipo.
-2. Proximidad con el ToF: pitidos y LEDs.
-3. Choque: aparece en la web de la pasarela y en la tabla de eventos del dashboard.
-4. Caída simulada:
-   - cancelada con A: se registra en ThingsBoard como `cancelada`;
-   - otra sin cancelar: SMS al familiar en la web de la pasarela. Lo hace el «móvil» sin depender de la nube; la nube solo registra la caída.
-5. Botón B → SMS al familiar por petición de ayuda. No sube a la nube, como dice el diseño.
-6. «Buscar mi bastón» y cambio de umbral desde la web de la pasarela (la app del usuario).
-7. Avisos con el M5. La pasarela pasa un minuto en cada sitio (Plaza Circular, La Merced, Plaza de las Flores, Catedral, y vuelta); la web muestra en cuál estáis. Cada evento del M5 suma al usuario `u-jj01` a esa zona, que sale **verde** en el mapa.
-8. `python simulador_usuarios.py`: llegan otros usuarios (2 en la Plaza Circular, 1 en La Merced y 2 en la Plaza de las Flores).
-   - Si el M5 dejó un evento en la Plaza Circular o en la Plaza de las Flores, esa zona llega a **3 usuarios distintos**: se pone roja y llega la notificación al ayuntamiento con la propuesta y el botón «Ver en el mapa». **El bastón real es uno de los tres.**
-   - Para que salga seguro, dejad al menos un aviso con el M5 en el primer minuto después de arrancar la pasarela (Plaza Circular).
-9. `python simulador_usuarios.py --zona-conflictiva choque`: la Catedral también se vuelve conflictiva, con otra propuesta.
-10. El ayuntamiento resuelve una zona (Clear en la tabla de alarmas): la zona vuelve a gris y el contador baja.
-11. Robustez: quitar la cobertura desde la web de la pasarela (o apagar el BLE), generar eventos y ver que llegan después.
